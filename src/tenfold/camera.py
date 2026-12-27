@@ -228,7 +228,6 @@ class LatestFrame:
 
 class Capture(Protocol):
     def read(self) -> tuple[bool, np.ndarray | None]: ...
-    def set(self, prop: int, value: float, /) -> bool: ...
     def release(self) -> None: ...
 
 
@@ -237,20 +236,30 @@ class FrameSource(Protocol):
     failed_reads: int
     error: str
 
+    def poll(self) -> None: ...
     def close(self) -> None: ...
 
 
 class Stream:
     """Reads a capture on a background thread."""
 
-    def __init__(self, capture: Capture, *, interval: float = 0.0, loop: bool = False) -> None:
+    def __init__(
+        self,
+        capture: Capture,
+        *,
+        interval: float = 0.0,
+        reopen: Callable[[], Capture] | None = None,
+    ) -> None:
         self.latest = LatestFrame()
         self.failed_reads = 0  # in a row
         self.error = ""
         self._capture = capture
         self._interval = interval  # paces video files; a camera paces itself
-        self._loop = loop
+        self._reopen = reopen  # opens a video file again after it has ended
         self._stop = threading.Event()
+        self._start()
+
+    def _start(self) -> None:
         self._thread = threading.Thread(target=self._run, name="camera-reader", daemon=True)
         self._thread.start()
 
@@ -259,9 +268,6 @@ class Stream:
             while not self._stop.is_set():
                 started = time.monotonic()
                 ok, frame = self._capture.read()
-                if not ok and self._loop:
-                    self._capture.set(cv2.CAP_PROP_POS_FRAMES, 0)
-                    ok, frame = self._capture.read()
                 if ok and frame is not None:
                     self.failed_reads = 0
                     self.latest.put(fit_within(frame), time.monotonic())
@@ -270,8 +276,22 @@ class Stream:
                 else:
                     self.failed_reads += 1
                     self._stop.wait(config.READ_RETRY_S)
+                    if self._reopen:
+                        return  # the video has ended; poll() opens it again
         except Exception as error:  # a reader that dies must say why
             self.error = f"reading failed: {type(error).__name__}: {error}"
+
+    def poll(self) -> None:
+        """Open a video again once it has ended. Main thread only.
+
+        Seeking back to the start is not enough: after the end, Media Foundation (video
+        files on Windows ARM64) returns no more frames from the same capture.
+        """
+        reopen = self._reopen
+        if reopen and not (self._thread.is_alive() or self._stop.is_set() or self.error):
+            self._capture.release()
+            self._capture = reopen()
+            self._start()
 
     def close(self) -> None:
         self._stop.set()
@@ -288,7 +308,10 @@ def open_camera_source(camera: Camera) -> Stream:
 
 
 def open_video_source(path: Path) -> Stream:
-    capture = cv2.VideoCapture(str(path))
+    def open_file() -> cv2.VideoCapture:
+        return cv2.VideoCapture(str(path))
+
+    capture = open_file()
     if not capture.isOpened():
         capture.release()
         raise CameraError(f"OpenCV cannot read this video: {path}")
@@ -296,7 +319,7 @@ def open_video_source(path: Path) -> Stream:
     if not 0 < rate <= 120:
         rate = config.FRAME_RATE
     log.info("playing %s at %.0f frames a second", path, rate)
-    return Stream(capture, interval=1 / rate, loop=True)
+    return Stream(capture, interval=1 / rate, reopen=open_file)
 
 
 class Status(enum.Enum):
@@ -363,6 +386,7 @@ class CameraController:
         source = self._source
         if source is None:
             return
+        source.poll()  # a video that has ended is opened again here
         number, frame, arrived = source.latest.get()
         if number != self._seen and frame is not None:
             self._seen = number

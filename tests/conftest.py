@@ -16,6 +16,9 @@ class FakeSource:
     def push(self, now: float = 0.0, frame: np.ndarray | None = None) -> None:
         self.latest.put(np.zeros((720, 1280, 3), np.uint8) if frame is None else frame, now)
 
+    def poll(self) -> None:
+        pass
+
     def close(self) -> None:
         self.closed = True
 

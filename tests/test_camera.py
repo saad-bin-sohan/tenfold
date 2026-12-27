@@ -1,5 +1,7 @@
 import os
+import threading
 import time
+from collections.abc import Callable
 from typing import ClassVar
 
 import cv2
@@ -24,10 +26,10 @@ def controller(opener, *names: str, **options) -> CameraController:
     return CameraController(lambda: found, opener, **options)
 
 
-def wait_until(condition) -> None:
+def wait_until(condition, report: Callable[[], str] = lambda: "") -> None:
     end = time.monotonic() + 5
     while not condition():
-        assert time.monotonic() < end, "timed out"
+        assert time.monotonic() < end, f"timed out {report()}"
         time.sleep(0.01)
 
 
@@ -99,11 +101,77 @@ def test_video_file_plays_again_from_the_start(tmp_path):
     for shade in range(4):
         writer.write(np.full((48, 64, 3), shade * 60, np.uint8))
     writer.release()
+    probe = cv2.VideoCapture(str(path))
+    backend = probe.getBackendName() if probe.isOpened() else "none"
+    probe.release()
     stream = open_video_source(path)
+
+    def played_past_the_end() -> bool:
+        stream.poll()
+        return stream.latest.get()[0] > 6
+
+    def report() -> str:
+        return (
+            f"after {stream.latest.get()[0]} frames, {stream.failed_reads} failed reads, "
+            f"error={stream.error!r}, backend={backend}"
+        )
+
     try:
-        wait_until(lambda: stream.latest.get()[0] > 6)
+        wait_until(played_past_the_end, report)
     finally:
         stream.close()
+
+
+def test_video_that_cannot_be_opened_again_keeps_trying():
+    stream = Stream(ScriptedCapture(2), reopen=lambda: ScriptedCapture(0))
+
+    def failed_again() -> bool:
+        stream.poll()
+        return stream.failed_reads >= 3
+
+    wait_until(failed_again)
+    assert stream.latest.get()[0] == 2
+    assert not stream.error
+    stream.close()
+
+
+class ForwardOnlyVideo(ScriptedCapture):
+    """A video that gives no more frames after its end, even after seeking back."""
+
+    def isOpened(self):
+        return True
+
+    def get(self, prop):
+        return 60.0  # frames a second
+
+    def set(self, prop, value, /):
+        return True  # Media Foundation can report a seek that brings no frames
+
+
+def test_video_repeats_when_seeking_back_brings_no_frames(monkeypatch, tmp_path):
+    videos: list[ForwardOnlyVideo] = []
+    opened_on: set[threading.Thread] = set()
+
+    def open_file(path):
+        opened_on.add(threading.current_thread())
+        videos.append(ForwardOnlyVideo(4))
+        return videos[-1]
+
+    monkeypatch.setattr(cv2, "VideoCapture", open_file)
+    camera = controller(lambda _: open_video_source(tmp_path / "clip.avi"))
+    camera.start(time.monotonic())
+
+    def played_three_times() -> bool:
+        camera.poll(time.monotonic())
+        return len(videos) > 3
+
+    try:
+        wait_until(played_three_times)
+        assert camera.status is Status.LIVE
+    finally:
+        camera.close()
+    assert opened_on == {threading.main_thread()}
+    assert all(video.released for video in videos)
 
 
 def test_unreadable_video(tmp_path):
