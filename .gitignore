@@ -1,0 +1,18 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+.ty_cache/
+dist/
+build/
+*.egg-info/
+
+# Local output
+reports/
+*.zip
+
+# Operating system
+.DS_Store
+Thumbs.db
