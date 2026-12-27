@@ -1,0 +1,272 @@
+import os
+import time
+from typing import ClassVar
+
+import cv2
+import numpy as np
+import pytest
+
+from tenfold.camera import (
+    Camera,
+    CameraController,
+    CameraError,
+    LatestFrame,
+    Status,
+    Stream,
+    fit_within,
+    open_camera,
+    open_video_source,
+)
+
+
+def controller(opener, *names: str, **options) -> CameraController:
+    found = [Camera(i, name) for i, name in enumerate(names or ("MacBook Air Camera",))]
+    return CameraController(lambda: found, opener, **options)
+
+
+def wait_until(condition) -> None:
+    end = time.monotonic() + 5
+    while not condition():
+        assert time.monotonic() < end, "timed out"
+        time.sleep(0.01)
+
+
+def test_latest_frame_drops_older_ones():
+    latest = LatestFrame()
+    assert latest.get() == (0, None, 0.0)
+    latest.put(np.zeros(1), 1.0)
+    newest = np.ones(1)
+    latest.put(newest, 2.0)
+    number, frame, arrived = latest.get()
+    assert (number, arrived) == (2, 2.0)
+    assert frame is newest
+
+
+@pytest.mark.parametrize(
+    ("given", "shrunk"),
+    [((1080, 1920), (720, 1280)), ((480, 640), (480, 640)), ((1920, 1080), (720, 405))],
+)
+def test_oversized_frames_are_shrunk(given, shrunk):
+    assert fit_within(np.zeros((*given, 3), np.uint8)).shape[:2] == shrunk
+
+
+class ScriptedCapture:
+    def __init__(self, count: int) -> None:
+        self.frames = [np.full((4, 4, 3), i, np.uint8) for i in range(count)]
+        self.released = False
+
+    def read(self):
+        if self.frames:
+            return True, self.frames.pop(0)
+        time.sleep(0.01)
+        return False, None
+
+    def set(self, prop, value, /):
+        return False
+
+    def release(self):
+        self.released = True
+
+
+def test_stream_keeps_the_newest_frame_and_releases_the_capture():
+    capture = ScriptedCapture(5)
+    stream = Stream(capture)
+    wait_until(lambda: stream.failed_reads > 0)
+    number, frame, _ = stream.latest.get()
+    assert frame is not None
+    assert (number, frame[0, 0, 0]) == (5, 4)
+    stream.close()
+    assert capture.released
+
+
+def test_stream_says_why_its_reader_died():
+    class Unplugged(ScriptedCapture):
+        def read(self):
+            raise RuntimeError("unplugged")
+
+    stream = Stream(Unplugged(0))
+    wait_until(lambda: stream.error)
+    assert "unplugged" in stream.error
+    stream.close()
+
+
+def test_video_file_plays_again_from_the_start(tmp_path):
+    path = tmp_path / "clip.avi"
+    # OpenCV's built-in writer exists on every platform; FFmpeg does not.
+    fourcc = cv2.VideoWriter.fourcc("M", "J", "P", "G")
+    writer = cv2.VideoWriter(str(path), cv2.CAP_OPENCV_MJPEG, fourcc, 60, (64, 48))
+    assert writer.isOpened()
+    for shade in range(4):
+        writer.write(np.full((48, 64, 3), shade * 60, np.uint8))
+    writer.release()
+    stream = open_video_source(path)
+    try:
+        wait_until(lambda: stream.latest.get()[0] > 6)
+    finally:
+        stream.close()
+
+
+def test_unreadable_video(tmp_path):
+    path = tmp_path / "notes.mp4"
+    path.write_text("not a video")
+    with pytest.raises(CameraError, match="cannot read"):
+        open_video_source(path)
+
+
+def test_opens_after_a_short_delay_and_goes_live(opener):
+    camera = controller(opener)
+    camera.start(0.0)
+    camera.poll(0.1)
+    assert not opener.opened  # the window gets time to appear first
+    camera.poll(0.3)
+    assert camera.status is Status.STARTING
+    opener.sources[0].push(0.4)
+    camera.poll(0.4)
+    assert camera.status is Status.LIVE
+
+
+def test_retries_while_the_permission_dialog_is_open(opener):
+    opener.errors = [CameraError("not yet"), CameraError("not yet")]
+    camera = controller(opener, wait_for_permission=True)
+    camera.start(0.0)
+    camera.poll(0.5)
+    assert camera.status is Status.WAITING
+    camera.poll(1.0)
+    assert len(opener.errors) == 1  # one try a second
+    camera.poll(1.6)
+    camera.poll(2.7)
+    assert camera.status is Status.STARTING
+    assert opener.opened == ["MacBook Air Camera"]
+
+
+def test_gives_up_after_a_minute_without_permission(opener):
+    opener.errors = [CameraError("not yet")] * 100
+    camera = controller(opener, wait_for_permission=True)
+    camera.start(0.0)
+    now = 0.0
+    while camera.status is not Status.FAILED:
+        now += 0.5
+        camera.poll(now)
+    assert 60 <= now <= 61.5
+    assert camera.reason == "not yet"
+
+
+@pytest.mark.parametrize(
+    ("denied", "wait"), [(True, True), (False, False)], ids=["denied", "not macOS"]
+)
+def test_fails_at_once_when_waiting_cannot_help(opener, denied, wait):
+    opener.errors = [CameraError("no", denied=denied)]
+    camera = controller(opener, wait_for_permission=wait)
+    camera.start(0.0)
+    camera.poll(0.3)
+    assert camera.status is Status.FAILED
+
+
+def test_no_camera_at_all(opener, caplog):
+    camera = CameraController(list, opener)
+    camera.start(0.0)
+    assert camera.status is Status.FAILED
+    assert "no camera found" in caplog.text
+
+
+def test_open_camera_that_never_sends_a_frame(opener):
+    camera = controller(opener)
+    camera.start(0.0)
+    camera.poll(0.3)
+    camera.poll(10.0)
+    assert camera.status is Status.STARTING
+    camera.poll(10.5)
+    assert camera.status is Status.STOPPED
+    assert "no frame arrived" in camera.reason
+
+
+def test_notices_frames_stopping_and_coming_back(opener, caplog):
+    camera = controller(opener)
+    camera.start(0.0)
+    camera.poll(0.3)
+    opener.sources[0].push(0.4)
+    camera.poll(0.4)
+    camera.poll(3.3)
+    assert camera.status is Status.LIVE
+    camera.poll(3.5)
+    assert camera.status is Status.STOPPED
+    assert "no new frame" in caplog.text
+    opener.sources[0].push(4.0)
+    camera.poll(4.0)
+    assert camera.status is Status.LIVE
+
+
+def test_switching_closes_the_old_camera_and_opens_the_next(opener):
+    camera = controller(opener, "MacBook Air Camera", "Sam’s iPhone Camera")
+    camera.start(0.0)
+    camera.poll(0.3)
+    assert camera.switch(1.0)
+    assert opener.sources[0].closed
+    camera.poll(1.3)
+    assert opener.opened == ["MacBook Air Camera", "Sam’s iPhone Camera"]
+
+
+def test_switching_with_one_camera_only_reopens_a_broken_one(opener):
+    camera = controller(opener)
+    camera.start(0.0)
+    camera.poll(0.3)
+    opener.sources[0].push(0.4)
+    camera.poll(0.4)
+    assert not camera.switch(1.0)
+    camera.poll(9.0)
+    assert camera.switch(9.0)
+    camera.poll(9.3)
+    assert len(opener.opened) == 2
+
+
+class FakeVideoCapture:
+    said = b""
+    working: tuple[int, ...] = ()
+    settings: ClassVar[list[int]] = []
+
+    def __init__(self, index, backend):
+        self.backend = backend
+        os.write(2, self.said)  # OpenCV prints straight to the file descriptor
+
+    def isOpened(self):
+        return self.backend in self.working
+
+    def set(self, prop, value):
+        self.settings.append(prop)
+        return True
+
+    def release(self):
+        pass
+
+
+@pytest.fixture
+def fake_opencv(monkeypatch):
+    monkeypatch.setattr(cv2, "VideoCapture", FakeVideoCapture)
+    FakeVideoCapture.said, FakeVideoCapture.working = b"", ()
+    FakeVideoCapture.settings = []
+    return FakeVideoCapture
+
+
+MAC = Camera(0, "MacBook Air Camera", ((cv2.CAP_AVFOUNDATION, 0),))
+
+
+@pytest.mark.parametrize(
+    ("said", "reason", "denied"),
+    [
+        (b"OpenCV: camera access has been denied.\n", "access is denied", True),
+        (b"OpenCV: not authorized to capture video (status 0)\n", "not granted", False),
+        (b"", "AVFoundation could not open index 0", False),
+    ],
+)
+def test_reason_for_a_mac_camera_that_will_not_open(fake_opencv, capfd, said, reason, denied):
+    fake_opencv.said = said
+    with pytest.raises(CameraError, match=reason) as error:
+        open_camera(MAC, "darwin")
+    assert error.value.denied is denied
+    assert said.decode() in capfd.readouterr().err  # still shown in the terminal
+
+
+def test_windows_tries_the_second_backend_and_asks_for_mjpg_first(fake_opencv):
+    fake_opencv.working = (cv2.CAP_MSMF,)
+    open_camera(Camera(0, "USB", ((cv2.CAP_DSHOW, 0), (cv2.CAP_MSMF, 0))), "win32")
+    assert fake_opencv.settings[:2] == [cv2.CAP_PROP_FOURCC, cv2.CAP_PROP_FRAME_WIDTH]

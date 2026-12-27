@@ -1,0 +1,51 @@
+[build-system]
+requires = ["uv_build>=0.14,<0.15"]
+build-backend = "uv_build"
+
+[project]
+name = "tenfold"
+version = "0.1.0"
+description = "Real-time finger counter and finger games for your webcam"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Sohan" }]
+requires-python = ">=3.14,<3.15"
+dependencies = [
+    "mediapipe>=1.5,<2",
+    "numpy>=2.5,<3",
+    # The same cv2 package MediaPipe depends on. A second OpenCV package would clash with it.
+    "opencv-contrib-python>=5.1,<6",
+]
+
+[project.scripts]
+tenfold = "tenfold.cli:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=9,<10",
+    "ruff>=0.17,<0.18",
+    "ty>=1,<2",
+]
+
+[tool.uv]
+# The lock file must hold installable wheels for every supported computer.
+required-environments = [
+    "sys_platform == 'darwin' and platform_machine == 'arm64'",
+    "sys_platform == 'win32' and platform_machine == 'AMD64'",
+    "sys_platform == 'win32' and platform_machine == 'ARM64'",
+]
+
+[tool.ruff]
+line-length = 100
+include = ["pyproject.toml", "src/**/*.py", "tests/**/*.py"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "SIM", "C4", "PT", "RUF"]
+allowed-confusables = ["›", "’"]  # menu paths and device names
+
+[tool.ty.src]
+include = ["src", "tests"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
