@@ -39,6 +39,11 @@ MIN_DETECTION_CONFIDENCE = 0.4  # 0.5 missed more close-up hands
 MIN_PRESENCE_CONFIDENCE = 0.5
 MIN_TRACKING_CONFIDENCE = 0.5
 
+# Reports and photos
+REPORT_FOLDER = Path("reports")  # under the folder the app is started from
+REPORT_DELAY_S = 3.0  # time to get back into a pose before a report is taken again
+MAX_TOTAL = 5 * MAX_HANDS
+
 # Which fingers are raised. A finger's ratio is |tip - wrist| / |middle joint - wrist| in 3D;
 # the thumb gets a probability from a small network. Both switch on and off at different values.
 FINGER_RAISED = 1.20  # for the first reading of a hand

@@ -1,4 +1,4 @@
-"""Hand skeletons with raised fingers picked out, each with a Left or Right label."""
+"""Hand skeletons with raised fingers picked out, and an optional Left or Right label."""
 
 import itertools
 from collections.abc import Sequence
@@ -17,7 +17,7 @@ FINGERS = ((0, 1, 2, 3, 4), (5, 6, 7, 8), (9, 10, 11, 12), (13, 14, 15, 16), (17
 def draw_hand(
     image: np.ndarray,
     points: np.ndarray,
-    label: str,
+    label: str | None,
     *,
     raised: Sequence[bool],
     mirrored: bool,
@@ -26,7 +26,7 @@ def draw_hand(
 
     `points` are the 21 landmarks in pixels of the unmirrored camera frame. With `mirrored`
     the picture is the flipped frame, so the points are flipped to match. `raised` says which
-    fingers are up, thumb to pinky.
+    fingers are up, thumb to pinky. `label` names the hand beside the wrist, if given.
     """
     if mirrored:
         points = points * (-1, 1) + (image.shape[1], 0)
@@ -41,22 +41,23 @@ def draw_hand(
     for finger, up in zip(FINGERS, raised, strict=True):
         (lit if up else folded).extend(itertools.pairwise(finger))
     # Raised fingers go last, so that nothing is drawn over them.
-    layers = ((folded, theme.DIM), (PALM, theme.BONE), (lit, theme.ACCENT))
+    layers = ((folded, theme.DIM, 4), (PALM, theme.BONE, 4), (lit, theme.ACCENT, 6))
     # A dark edge under the lines keeps the hand visible against any background.
-    for bones, _ in layers:
+    for bones, _, width in layers:
         for start, end in bones:
-            cv2.line(image, spots[start], spots[end], theme.SHADOW, size(6), cv2.LINE_AA)
-    for bones, color in layers:
+            cv2.line(image, spots[start], spots[end], theme.SHADOW, size(width + 3), cv2.LINE_AA)
+    for bones, color, width in layers:
         for start, end in bones:
-            cv2.line(image, spots[start], spots[end], color, size(3), cv2.LINE_AA)
+            cv2.line(image, spots[start], spots[end], color, size(width), cv2.LINE_AA)
     for number, spot in enumerate(spots):
-        radius = 7 if number == 0 else 4
+        radius = 7 if number == 0 else 5
         cv2.circle(image, spot, size(radius + 1.5), theme.SHADOW, -1, cv2.LINE_AA)
         cv2.circle(image, spot, size(radius), theme.TEXT, -1, cv2.LINE_AA)
     for finger, up in zip(FINGERS, raised, strict=True):
         if up:
             cv2.circle(image, spots[finger[-1]], size(11), theme.ACCENT, size(3), cv2.LINE_AA)
-    _label(image, points, label, scale)
+    if label is not None:
+        _label(image, points, label, scale)
 
 
 def _label(image: np.ndarray, points: np.ndarray, label: str, scale: float) -> None:

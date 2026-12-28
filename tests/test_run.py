@@ -6,7 +6,7 @@ import cv2
 import numpy as np
 import pytest
 
-from tenfold import app
+from tenfold import app, storage
 from tenfold.camera import Camera
 from tenfold.detector import ModelError
 
@@ -54,6 +54,21 @@ def test_opens_the_built_in_camera_or_the_one_asked_for(monkeypatch, window, ope
     assert app.run_app(camera_index=number, video=None, mirror=True, debug=False) == 0
     assert opener.opened == [name]
     assert opener.sources[0].closed
+
+
+def test_starts_the_way_it_was_left(monkeypatch, window, opener):
+    found = [Camera(0, "MacBook Air Camera"), Camera(1, "Desk Camera")]
+    monkeypatch.setattr(app, "list_cameras", lambda: found)
+    monkeypatch.setattr(app, "open_camera_source", opener)
+    started: list[app.App] = []
+    monkeypatch.setattr(app.App, "run", lambda self: started.append(self) or self.camera.start(0))
+    saved = storage.Settings(camera="Desk Camera", mirror=False, smoothing="strong")
+    storage.save_settings(storage.settings_file(), saved)
+    assert app.run_app(camera_index=None, video=None, mirror=True, debug=False) == 0
+    [running] = started
+    assert running.camera.name == "Desk Camera"
+    assert not running.mirror
+    assert running.settings == saved
 
 
 def test_plays_a_video_file(tmp_path, window):

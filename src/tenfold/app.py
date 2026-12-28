@@ -5,7 +5,8 @@ import logging
 import math
 import sys
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
+from datetime import datetime
 from functools import partial
 from pathlib import Path
 from typing import Protocol
@@ -13,7 +14,7 @@ from typing import Protocol
 import cv2
 import numpy as np
 
-from tenfold import config, macos
+from tenfold import config, fingers, macos, reports, storage, thumb
 from tenfold.camera import (
     Camera,
     CameraController,
@@ -26,10 +27,16 @@ from tenfold.camera import (
     permission_help,
 )
 from tenfold.detector import Detector, HandDetector, ModelError
-from tenfold.tracking import HandState, Tracker
+from tenfold.storage import Settings
+from tenfold.tracking import HandState, TrackedHand, Tracker
 from tenfold.ui import hud, skeleton, theme
 
 log = logging.getLogger(__name__)
+
+# Key codes. Enter and Delete differ between systems.
+ESC = 27
+ENTER = (3, 10, 13)
+BACKSPACE = (8, 127)
 
 
 class Display(Protocol):
@@ -97,18 +104,25 @@ class App:
         window: Display,
         *,
         detector: Detector | None = None,
+        settings: Settings | None = None,
+        settings_file: Path | None = None,  # None keeps changes for this run only
+        photo_folder: Path | None = None,
+        report_folder: Path = config.REPORT_FOLDER,
+        remember_camera: bool = True,
         mirror: bool = True,
         debug: bool = False,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self.camera = camera
         self.window = window
-        self.mirror = mirror
+        self.settings = settings or Settings()
+        self.mirror = mirror  # may differ from the saved choice (--no-mirror)
         self.debug = debug
         self.fullscreen = False
         self.skeleton_only = False
+        self.help = False
         self._detector = detector
-        self._tracker = Tracker()
+        self._tracker = Tracker(self.settings.smoothing)
         self._state = HandState()  # the hands as of the camera frame on screen
         self._inference_ms: float | None = None
         self._clock = clock
@@ -118,6 +132,14 @@ class App:
         self._status = camera.status
         self._frame: np.ndarray | None = None  # the camera frame on screen
         self._drawn_at = -math.inf  # minus infinity means "redraw now"
+        self._settings_file = settings_file
+        self._photo_folder = photo_folder or storage.photo_folder()
+        self._report_folder = report_folder
+        self._remember_camera = remember_camera
+        self._switched = False  # C was pressed: remember the camera once it works
+        self._report: reports.Snapshot | None = None  # set while its total is typed
+        self._typed = ""
+        self._capture_at: float | None = None  # when a delayed report is due
 
     def run(self) -> None:
         self.camera.start(self._clock())
@@ -143,6 +165,10 @@ class App:
             self._drawn_at = -math.inf
             if self._status is Status.LIVE:
                 self._say(f"Camera: {self.camera.name}", now)
+                if self._switched:
+                    self._switched = False
+                    self.settings.camera = self.camera.name
+                    self._save_settings()
         return True
 
     def handle_key(self, key: int, now: float) -> bool:
@@ -150,26 +176,45 @@ class App:
         pressed = chr(key).lower() if key < 128 else ""
         if pressed == "q":
             return False
-        if pressed == "f":
+        self._drawn_at = -math.inf
+        if self._report is not None:  # typing a total: the other keys wait
+            self._type_total(key, pressed, now)
+        elif pressed == "f":
             self.fullscreen = not self.fullscreen
             self.window.set_fullscreen(self.fullscreen)
         elif pressed == "v":
             self.mirror = not self.mirror
+            self.settings.mirror = self.mirror
+            self._save_settings()
             self._say(f"Mirror {'on' if self.mirror else 'off'}", now)
         elif pressed == "s":
             self.skeleton_only = not self.skeleton_only
             self._say(f"Skeleton view {'on' if self.skeleton_only else 'off'}", now)
         elif pressed == "c":
-            if not self.camera.switch(now):
+            if self.camera.switch(now):
+                self._switched = self._remember_camera
+            else:
                 self._say("No other camera found", now)
         elif pressed == "d":
             self.debug = not self.debug
         elif pressed in ("[", "]"):
             self._change_smoothing(1 if pressed == "]" else -1, now)
-        self._drawn_at = -math.inf
+        elif pressed == "h":
+            self.help = not self.help
+        elif pressed == "p":
+            self._save_photo(now)
+        elif pressed == "r" and self._capture_at is None:
+            self._capture(now)
+        elif key == ESC:
+            if self._capture_at is not None:
+                self._capture_at = None
+                self._say("Report cancelled", now)
+            else:
+                self.help = False
         return True
 
-    def compose(self, frame: np.ndarray | None, now: float) -> np.ndarray:
+    def compose(self, frame: np.ndarray | None, now: float, *, notices: bool = True) -> np.ndarray:
+        """The picture to show. Without `notices` it is what a photo keeps: nothing passing."""
         if frame is None:
             text = screen_text(self.camera.status, self.camera.name, self.camera.reason)
             image = hud.status_screen(*text)
@@ -182,31 +227,107 @@ class App:
                 skeleton.draw_hand(
                     image,
                     hand.observation.image_px,
-                    hand.side,
+                    hand.side if self.debug else None,  # the cards say which is which
                     raised=hand.raised,
                     mirrored=self.mirror,
                 )
-            hud.total(image, self._state.total)
+            fps = self._fps.value(now)
+            hud.count_screen(image, self._state, mirrored=self.mirror, fps=fps)
+        if self.help:
+            hud.help_panel(image)
+        if notices:  # they share the top of the picture, so one at a time
+            if self._report is not None:
+                hud.report_prompt(image, self._typed, self._report.state.total)
+            elif self._capture_at is not None:
+                hud.countdown(image, max(1, math.ceil(self._capture_at - now)))
+            elif self._message:
+                hud.message(image, self._message)
         if self.debug:
-            size = "no picture" if frame is None else f"{frame.shape[1]} x {frame.shape[0]}"
-            lines = [f"FPS {self._fps.value(now):.1f}"]
-            if frame is not None and self._inference_ms is not None:
-                lines.append(f"inference {self._inference_ms:.1f} ms")
-            lines += [size, self.camera.name, f"mirror {'on' if self.mirror else 'off'}"]
-            hud.debug_panel(image, lines)
-        if self._message:
-            hud.message(image, self._message)
+            below_cards = 16 if frame is None else 204
+            hud.debug_panel(image, self._debug_lines(frame, now), top=below_cards)
         return image
+
+    def _debug_lines(self, frame: np.ndarray | None, now: float) -> list[str]:
+        size = "no picture" if frame is None else f"{frame.shape[1]} x {frame.shape[0]}"
+        lines = [f"FPS {self._fps.value(now):.1f}"]
+        if frame is not None and self._inference_ms is not None:
+            lines.append(f"inference {self._inference_ms:.1f} ms")
+        lines += [size, self.camera.name, f"mirror {'on' if self.mirror else 'off'}"]
+        lines.append(f"smoothing {self._tracker.smoothing}")
+        hands: Sequence[TrackedHand] = () if frame is None else self._state.hands
+        for hand in hands:  # T is the network's probability, the rest are finger reach ratios
+            seen = hand.observation
+            up = thumb.probability(thumb.features(seen.image_px))
+            index, middle, ring, pinky = fingers.ratios(seen.world)
+            values = f"T {up:.2f}  I {index:.2f}  M {middle:.2f}  R {ring:.2f}  P {pinky:.2f}"
+            lines.append(f"{hand.side}  {values}")
+        return lines
 
     def _say(self, message: str, now: float) -> None:
         self._message, self._message_until = message, now + config.MESSAGE_S
         self._drawn_at = -math.inf
 
+    def _save_settings(self) -> None:
+        if self._settings_file is not None:
+            storage.save_settings(self._settings_file, self.settings)
+
     def _change_smoothing(self, step: int, now: float) -> None:
         levels = list(config.SMOOTHING_LEVELS)
         wanted = levels.index(self._tracker.smoothing) + step
         self._tracker.smoothing = levels[max(0, min(wanted, len(levels) - 1))]
+        self.settings.smoothing = self._tracker.smoothing
+        self._save_settings()
         self._say(f"Smoothing: {self._tracker.smoothing}", now)
+
+    def _save_photo(self, now: float) -> None:
+        picture = self.compose(self._frame, now, notices=False)
+        try:
+            path = storage.save_photo(picture, self._photo_folder, datetime.now())
+        except OSError as error:
+            log.error("could not save the photo: %s", error)
+            self._say("Couldn't save the photo", now)
+        else:
+            log.info("photo saved: %s", path)
+            self._say("Saved", now)
+
+    def _capture(self, now: float) -> None:
+        """Hold on to the count on screen and ask what it should have been."""
+        self._capture_at = None
+        if self._frame is None or not self._state.hands:
+            self._say("No hand to report", now)
+            return
+        size = (self._frame.shape[1], self._frame.shape[0])
+        self._report = reports.Snapshot(self._state, size, self._tracker.smoothing)
+        self._typed, self.help = "", False
+
+    def _type_total(self, key: int, pressed: str, now: float) -> None:
+        if key == ESC:
+            self._report = None
+            self._say("Report cancelled", now)
+        elif key in BACKSPACE:
+            self._typed = self._typed[:-1]
+        elif key in ENTER and self._typed:
+            self._save_report(now)
+        elif pressed.isdigit() and int(self._typed + pressed) <= config.MAX_TOTAL:
+            self._typed = str(int(self._typed + pressed))
+        elif pressed == "r":  # pressing R took a hand out of the pose: take it again shortly
+            self._report = None
+            self._message = ""
+            self._capture_at = now + config.REPORT_DELAY_S
+
+    def _save_report(self, now: float) -> None:
+        assert self._report is not None
+        when = datetime.now().astimezone()
+        report = reports.build(self._report, int(self._typed), when)
+        self._report = None
+        try:
+            path = reports.save(report, self._report_folder, when)
+        except OSError as error:
+            log.error("could not save the report: %s", error)
+            self._say("Couldn't save the report", now)
+        else:
+            log.info("report saved: %s", path.resolve())
+            self._say(f"Report saved: {path.parent.name}/{path.name}", now)
 
     def _find_hands(self, frame: np.ndarray, now: float) -> None:
         if self._detector is None:
@@ -219,10 +340,14 @@ class App:
         self._inference_ms = previous + config.INFERENCE_SMOOTHING * (taken - previous)
 
     def _draw(self, now: float) -> None:
-        frame = self.camera.frame() if self.camera.status is Status.LIVE else None
-        new = frame is not None and frame is not self._frame
         if self._message and now >= self._message_until:
             self._message, self._drawn_at = "", -math.inf
+        typing = self._report is not None  # the picture stands still meanwhile
+        if typing:
+            frame = self._frame
+        else:
+            frame = self.camera.frame() if self.camera.status is Status.LIVE else None
+        new = not typing and frame is not None and frame is not self._frame
         if not new and now - self._drawn_at < config.IDLE_REDRAW_S:
             return
         if new:
@@ -232,6 +357,8 @@ class App:
             self._tracker.reset()
             self._state = HandState()
         self._frame, self._drawn_at = frame, now
+        if self._capture_at is not None and now >= self._capture_at:
+            self._capture(now)
         self.window.show(self.compose(frame, now))
 
 
@@ -243,11 +370,14 @@ def run_app(*, camera_index: int | None, video: Path | None, mirror: bool, debug
     except ModelError as error:
         log.error("%s", error)
         return 1
+    settings_file = storage.settings_file()
+    settings = storage.load_settings(settings_file)
     if video is not None:
         only = Camera(0, video.name)
         camera = CameraController(lambda: [only], lambda _: open_video_source(video))
     else:
-        choose = choose_camera
+        choose: Callable[[Sequence[Camera]], Camera | None]
+        choose = partial(choose_camera, saved_name=settings.camera)
         if camera_index is not None:
             choose = partial(camera_by_index, index=camera_index)
         camera = CameraController(
@@ -258,5 +388,15 @@ def run_app(*, camera_index: int | None, video: Path | None, mirror: bool, debug
         )
     with contextlib.closing(detector):
         window = Window(config.APP_NAME)
-        App(camera, window, detector=detector, mirror=mirror, debug=debug).run()
+        app = App(
+            camera,
+            window,
+            detector=detector,
+            settings=settings,
+            settings_file=settings_file,
+            remember_camera=video is None,
+            mirror=mirror and settings.mirror,
+            debug=debug,
+        )
+        app.run()
     return 0

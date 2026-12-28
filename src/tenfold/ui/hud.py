@@ -1,12 +1,37 @@
-"""Status screens and overlays. Sizes suit a 720-pixel-tall picture and scale with it."""
+"""The count screen, the status screens and the overlays.
+
+Sizes suit a 720-pixel-tall picture and scale with it.
+"""
 
 from collections import deque
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 
+import cv2
 import numpy as np
 
 from tenfold import config
+from tenfold.tracking import HandState
 from tenfold.ui import draw, theme
+
+KEY_HINTS = ("H help", "S skeleton", "P photo", "F full screen", "Q quit")
+HELP = (
+    ("S", "Skeleton view on or off"),
+    ("V", "Mirror on or off"),
+    ("C", "Next camera"),
+    ("F", "Full screen on or off"),
+    ("P", "Save a photo"),
+    ("R", "Report a wrong count"),
+    ("[ ]", "Less or more smoothing"),
+    ("D", "Debug details"),
+    ("H", "Close this help"),
+    ("Q", "Quit"),
+)
+
+
+def _sizes(image: np.ndarray) -> Callable[[float], int]:
+    """A function that turns a size on a 720-pixel-tall picture into one on this picture."""
+    scale = image.shape[0] / 720
+    return lambda pixels: round(pixels * scale)
 
 
 def status_screen(title: str, lines: Sequence[str], hint: str) -> np.ndarray:
@@ -25,51 +50,156 @@ def status_screen(title: str, lines: Sequence[str], hint: str) -> np.ndarray:
     return image
 
 
+def count_screen(image: np.ndarray, state: HandState, *, mirrored: bool, fps: float) -> None:
+    """Everything Count mode draws over the camera picture and the skeletons."""
+    hands = {hand.side: hand for hand in state.hands}
+    for side in ("Left", "Right"):
+        hand = hands.get(side)
+        # Each card sits on the side of the picture where that hand appears.
+        at_left = (side == "Left") == mirrored
+        hand_card(image, side, None if hand is None else hand.raised, at_left=at_left)
+    total(image, state.total)
+    key_hints(image)
+    if fps > 0:
+        frame_rate(image, fps)
+
+
+def hand_card(
+    image: np.ndarray, side: str, raised: Sequence[bool] | None, *, at_left: bool
+) -> None:
+    """One hand's count and a dot for each finger. `raised` is None when the hand is not there."""
+    px = _sizes(image)
+    width, top = px(251), px(24)
+    left = px(24) if at_left else image.shape[1] - px(24) - width
+    draw.panel(image, left, top, width, px(168), radius=px(19))
+    muted, bold = theme.MUTED, theme.BOLD
+    draw.text(image, side.upper(), left + px(23), top + px(40), px(22), color=muted, weight=bold)
+    number = "—" if raised is None else str(sum(raised))
+    end = left + width - px(26)
+    x = end - draw.text_width(number, px(52), theme.BOLD)
+    draw.text(image, number, x, top + px(52), px(52), weight=theme.BOLD)
+    for finger, name in enumerate("TIMRP"):
+        center = (left + px(46 + 40 * finger), top + px(94))
+        if raised is not None and raised[finger]:
+            cv2.circle(image, center, px(14), theme.ACCENT, -1, cv2.LINE_AA)
+        else:
+            cv2.circle(image, center, px(13), theme.DIM, max(1, px(2)), cv2.LINE_AA)
+        x, y = center[0], top + px(132)
+        draw.text(image, name, x, y, px(16), color=muted, weight=bold, center=True)
+
+
 def total(image: np.ndarray, value: int | None) -> None:
     """The number of raised fingers, large, at the bottom. A dash when no hand is there."""
-    scale = image.shape[0] / 720
-    width, height = round(220 * scale), round(150 * scale)
-    middle, top = image.shape[1] // 2, image.shape[0] - round(50 * scale) - height
-    draw.panel(image, middle - width // 2, top, width, height, radius=round(20 * scale))
+    px = _sizes(image)
+    width, height = px(220), px(150)
+    middle, top = image.shape[1] // 2, image.shape[0] - px(50) - height
+    draw.panel(image, middle - width // 2, top, width, height, radius=px(32))
     number = "—" if value is None else str(value)
-    draw.text(
-        image,
-        number,
-        middle,
-        top + round(112 * scale),
-        round(124 * scale),
-        weight=theme.BOLD,
-        center=True,
-    )
+    draw.text(image, number, middle, top + px(114), px(120), weight=theme.BOLD, center=True)
     draw.text(
         image,
         "TOTAL",
         middle,
-        top + round(136 * scale),
-        round(18 * scale),
+        top + px(140),
+        px(16),
         color=theme.MUTED,
         weight=theme.BOLD,
         center=True,
     )
 
 
+def key_hints(image: np.ndarray) -> None:
+    px = _sizes(image)
+    x, y = px(24), image.shape[0] - px(24)
+    for hint in KEY_HINTS:
+        draw.text(image, hint, x, y, px(18), color=theme.MUTED, weight=theme.MEDIUM)
+        x += draw.text_width(hint, px(18), theme.MEDIUM) + px(13)
+
+
+def frame_rate(image: np.ndarray, fps: float) -> None:
+    px = _sizes(image)
+    label = f"{round(fps)} FPS"
+    x = image.shape[1] - px(24) - draw.text_width(label, px(18), theme.MEDIUM)
+    y = image.shape[0] - px(24)
+    draw.text(image, label, x, y, px(18), color=theme.MUTED, weight=theme.MEDIUM)
+
+
+def _top_panel(image: np.ndarray, width: int, height: int) -> int:
+    """A panel at the top of the picture. Returns where it starts, down the picture."""
+    px = _sizes(image)
+    left = image.shape[1] // 2 - px(width) // 2
+    draw.panel(image, left, px(24), px(width), px(height), radius=px(20))
+    return px(24)
+
+
+def help_panel(image: np.ndarray) -> None:
+    px = _sizes(image)
+    width, height = px(440), px(34) * len(HELP) + px(100)
+    left, top = (image.shape[1] - width) // 2, px(52)  # clear of the total below
+    draw.panel(image, left, top, width, height, radius=px(20))
+    middle = image.shape[1] // 2
+    draw.text(image, "Keys", middle, top + px(52), px(30), weight=theme.BOLD, center=True)
+    y = top + px(98)
+    for key, action in HELP:
+        draw.text(
+            image,
+            key,
+            left + px(80),
+            y,
+            px(22),
+            color=theme.ACCENT,
+            weight=theme.BOLD,
+            center=True,
+        )
+        draw.text(image, action, left + px(132), y, px(22))
+        y += px(34)
+
+
+def report_prompt(image: np.ndarray, typed: str, shown: int | None) -> None:
+    """Asks for the right total while the picture stands still."""
+    px = _sizes(image)
+    top, middle = _top_panel(image, 680, 192), image.shape[1] // 2
+    ask = "Type the correct total, then Enter (Esc cancels)"
+    draw.text(image, ask, middle, top + px(44), px(24), center=True)
+    draw.text(
+        image,
+        typed or "_",
+        middle,
+        top + px(118),
+        px(64),
+        color=theme.ACCENT,
+        weight=theme.BOLD,
+        center=True,
+    )
+    wait = f"{config.REPORT_DELAY_S:.0f}-second countdown"
+    note = f"Counted {shown}. Not your pose? Press R for a {wait}."
+    draw.text(image, note, middle, top + px(164), px(18), color=theme.MUTED, center=True)
+
+
+def countdown(image: np.ndarray, seconds: int) -> None:
+    px = _sizes(image)
+    top, middle = _top_panel(image, 420, 112), image.shape[1] // 2
+    title = f"Hold your pose: {seconds}"
+    draw.text(image, title, middle, top + px(56), px(40), weight=theme.BOLD, center=True)
+    draw.text(image, "Esc cancels", middle, top + px(90), px(18), color=theme.MUTED, center=True)
+
+
 def message(image: np.ndarray, string: str) -> None:
     """A short notice at the top of the picture."""
-    scale = image.shape[0] / 720
-    size, height = round(24 * scale), round(52 * scale)
-    width = draw.text_width(string, size) + round(48 * scale)
-    middle, top = image.shape[1] // 2, round(24 * scale)
-    draw.panel(image, middle - width // 2, top, width, height)
-    draw.text(image, string, middle, top + round(34 * scale), size, center=True)
+    px = _sizes(image)
+    width = draw.text_width(string, px(24)) + px(48)
+    middle, top = image.shape[1] // 2, px(24)
+    draw.panel(image, middle - width // 2, top, width, px(52))
+    draw.text(image, string, middle, top + px(34), px(24), center=True)
 
 
-def debug_panel(image: np.ndarray, lines: Sequence[str]) -> None:
-    scale = image.shape[0] / 720
-    size, step, edge = round(18 * scale), round(28 * scale), round(16 * scale)
+def debug_panel(image: np.ndarray, lines: Sequence[str], *, top: int = 16) -> None:
+    px = _sizes(image)
+    size, step, edge = px(18), px(28), px(16)
     width = max(draw.text_width(line, size) for line in lines) + 2 * edge
-    draw.panel(image, edge, edge, width, step * len(lines) + edge)
+    draw.panel(image, edge, px(top), width, step * len(lines) + edge)
     for row, line in enumerate(lines):
-        draw.text(image, line, 2 * edge, edge + step * (row + 1), size)
+        draw.text(image, line, 2 * edge, px(top) + step * (row + 1), size)
 
 
 class FpsMeter:

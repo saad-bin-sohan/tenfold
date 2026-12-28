@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import numpy as np
 import pytest
 
@@ -37,6 +39,18 @@ class FakeOpener:
         self.opened.append(camera.name)
         self.sources.append(FakeSource())
         return self.sources[-1]
+
+
+@pytest.fixture(autouse=True)
+def home(tmp_path, monkeypatch) -> Path:
+    """A throwaway home folder, so no test touches real settings or pictures."""
+    folder = tmp_path / "home"
+    folder.mkdir()
+    for name in ("HOME", "USERPROFILE"):
+        monkeypatch.setenv(name, str(folder))
+    monkeypatch.setenv("APPDATA", str(folder / "AppData"))
+    monkeypatch.setenv("XDG_DATA_HOME", str(folder / "share"))
+    return folder
 
 
 @pytest.fixture

@@ -1,11 +1,12 @@
 import itertools
+import json
 import sys
 
 import cv2
 import numpy as np
 import pytest
 
-from tenfold import macos
+from tenfold import macos, reports, storage
 from tenfold.app import App, Window, screen_text
 from tenfold.camera import Camera, CameraController, CameraError, Status
 from tenfold.detector import HandObservation
@@ -158,19 +159,22 @@ def test_run_opens_the_camera_and_releases_everything_on_quit(opener):
 def test_messages_name_the_camera_and_then_go_away(opener):
     harness = Harness(opener)
     with_message = harness.live()
-    assert with_message[:200].any()  # "Camera: ..." at the top of a black frame
+    between_the_cards = (slice(0, 200), slice(400, 880))
+    assert with_message[between_the_cards].any()  # "Camera: ..." at the top of a black frame
     harness.step(2.5)
-    assert not harness.window.shown[-1][:200].any()
+    assert not harness.window.shown[-1][between_the_cards].any()
 
 
 def test_d_shows_the_debug_overlay(opener):
     harness = Harness(opener)
     harness.live()
-    harness.step(2.5)  # the message has gone, so the picture is plain black
+    harness.step(2.5)  # the message has gone
+    below_left_card = (slice(210, 400), slice(0, 300))
+    assert not harness.window.shown[-1][below_left_card].any()
     harness.press("d")
     harness.step()
     assert harness.camera.status is Status.LIVE
-    assert harness.window.shown[-1][:200, :300].any()
+    assert harness.window.shown[-1][below_left_card].any()
 
 
 def test_c_switches_to_the_next_camera(opener):
@@ -226,7 +230,7 @@ def test_s_hides_the_camera_picture_but_not_the_skeleton(opener):
 
 def test_debug_overlay_shows_how_long_detection_takes(opener, monkeypatch):
     panels: list[list[str]] = []
-    monkeypatch.setattr(hud, "debug_panel", lambda image, lines: panels.append(lines))
+    monkeypatch.setattr(hud, "debug_panel", lambda image, lines, **where: panels.append(lines))
     harness = Harness(opener, detector=FakeDetector(), debug=True)
     harness.live()
     assert any(line.startswith("inference ") and line.endswith(" ms") for line in panels[-1])
@@ -275,3 +279,208 @@ def test_screen_text(status, platform, expected):
     title, lines, hint = screen_text(status, "Webcam", "the reason", platform)
     assert expected in " ".join([title, *lines])
     assert "quit" in hint
+
+
+def record(monkeypatch, name: str) -> list:
+    """Replace a drawing function in `hud` and collect what it was asked to draw."""
+    calls: list = []
+    monkeypatch.setattr(hud, name, lambda image, *args: calls.append(args))
+    return calls
+
+
+def saved_picture(path) -> np.ndarray:
+    picture = cv2.imdecode(np.frombuffer(path.read_bytes(), np.uint8), cv2.IMREAD_COLOR)
+    assert picture is not None
+    return picture
+
+
+def test_debug_overlay_lists_each_finger_and_names_the_hand(opener, monkeypatch):
+    panels: list[list[str]] = []
+    monkeypatch.setattr(hud, "debug_panel", lambda image, lines, **where: panels.append(lines))
+    harness = Harness(opener, detector=FakeDetector(), debug=True)
+    harness.hold()
+    assert panels[-1][-1].startswith("Left  T ")
+    assert "I 2.00  M 2.00  R 2.00  P 2.00" in panels[-1][-1]
+    assert "smoothing balanced" in panels[-1]
+
+
+@pytest.mark.parametrize("closing_key", ["h", chr(27)])
+def test_h_shows_the_key_list_until_pressed_again(opener, monkeypatch, closing_key):
+    shown = record(monkeypatch, "help_panel")
+    harness = Harness(opener)
+    harness.live()
+    harness.press("h")
+    harness.step()
+    assert shown
+    harness.press(closing_key)
+    shown.clear()
+    harness.step(0.5)
+    assert not shown
+
+
+def test_p_saves_the_view_without_passing_messages(opener, monkeypatch, tmp_path):
+    messages = []
+    real_message = hud.message
+
+    def note(image, string):
+        messages.append(string)
+        real_message(image, string)
+
+    monkeypatch.setattr(hud, "message", note)
+    harness = Harness(opener, photo_folder=tmp_path / "photos")
+    shown = harness.live(half_white())
+    assert shown[30, 800].tolist() != [255, 255, 255]  # "Camera: ..." is on screen
+    harness.press("p")
+    harness.step()
+    [path] = (tmp_path / "photos").glob("tenfold-*.png")
+    picture = saved_picture(path)
+    assert picture.shape == (720, 1280, 3)
+    assert picture[30, 800].tolist() == [255, 255, 255]  # and is not in the photo
+    assert messages[-1] == "Saved"
+
+
+def test_p_says_so_when_the_photo_cannot_be_saved(opener, monkeypatch, tmp_path):
+    messages = record(monkeypatch, "message")
+    (tmp_path / "taken").write_text("a file where the folder should be")
+    harness = Harness(opener, photo_folder=tmp_path / "taken")
+    harness.live()
+    harness.press("p")
+    harness.step()
+    assert messages[-1] == ("Couldn't save the photo",)
+
+
+def reporting(opener, tmp_path, **options) -> tuple[Harness, FakeDetector]:
+    detector = FakeDetector()
+    harness = Harness(opener, detector=detector, report_folder=tmp_path / "reports", **options)
+    harness.hold()
+    return harness, detector
+
+
+def type_keys(harness: Harness, keys: str) -> None:
+    for key in keys:
+        harness.press(key)
+
+
+def saved_reports(tmp_path) -> list[dict]:
+    return [json.loads(p.read_text("utf-8")) for p in (tmp_path / "reports").glob("*.json")]
+
+
+def test_r_holds_the_picture_and_saves_the_typed_total(opener, monkeypatch, tmp_path):
+    prompts = record(monkeypatch, "report_prompt")
+    harness, detector = reporting(opener, tmp_path)
+    harness.press("r")
+    looked = len(detector.times)
+    opener.sources[-1].push(harness.now)
+    harness.step(0.5)
+    assert len(detector.times) == looked  # new frames are ignored while typing
+    assert prompts[-1] == ("", 5)
+    type_keys(harness, "7\b4\r")  # type 7, delete it, type 4, Enter
+    [report] = saved_reports(tmp_path)
+    assert (report["expected_total"], report["shown_total"]) == (4, 5)
+    assert report["frame_size"] == [1280, 720]
+    assert report["smoothing"] == "balanced"
+    assert reports.raw_total(report) == 5
+    [hand] = report["hands"]
+    assert (hand["side"], hand["handedness_score"]) == ("Left", 0.9)
+    assert (len(hand["image_px"]), len(hand["world_m"]), len(hand["features"])) == (21, 21, 9)
+    assert hand["raw"] == hand["stable"] == [True] * 5
+    opener.sources[-1].push(harness.now)
+    harness.step()
+    assert len(detector.times) == looked + 1  # live again
+
+
+def test_typed_totals_stop_at_ten_and_need_a_digit(opener, monkeypatch, tmp_path):
+    prompts = record(monkeypatch, "report_prompt")
+    harness, _ = reporting(opener, tmp_path)
+    type_keys(harness, "r\r")  # Enter with nothing typed
+    harness.step()
+    assert prompts[-1] == ("", 5)
+    type_keys(harness, "105")  # 105 is too many, so the 5 is ignored
+    harness.step()
+    assert prompts[-1] == ("10", 5)
+    assert not saved_reports(tmp_path)
+
+
+def test_other_keys_wait_while_typing_and_esc_cancels(opener, monkeypatch, tmp_path):
+    messages = record(monkeypatch, "message")
+    harness, _ = reporting(opener, tmp_path)
+    type_keys(harness, "rvfs3\x1b")
+    harness.step()
+    assert harness.app.mirror
+    assert not harness.window.fullscreen
+    assert not harness.app.skeleton_only
+    assert messages[-1] == ("Report cancelled",)
+    assert not saved_reports(tmp_path)
+    assert harness.press("r")
+    assert not harness.press("q")  # quitting always works
+
+
+def test_r_again_takes_the_report_after_a_pause(opener, monkeypatch, tmp_path):
+    counting_down = record(monkeypatch, "countdown")
+    prompts = record(monkeypatch, "report_prompt")
+    harness, detector = reporting(opener, tmp_path)
+    type_keys(harness, "rr")
+    started = harness.now
+    looked = len(detector.times)
+    prompts.clear()
+    for _ in range(40):  # four seconds of live picture
+        opener.sources[-1].push(harness.now)
+        harness.step(0.1)
+        if prompts:
+            break
+    assert len(detector.times) > looked + 20
+    assert 2.5 < harness.now - started < 3.5
+    assert (counting_down[0], counting_down[-1]) == ((3,), (1,))
+    type_keys(harness, "5\r")
+    assert saved_reports(tmp_path)[0]["expected_total"] == 5
+
+
+def test_esc_stops_the_countdown(opener, monkeypatch, tmp_path):
+    prompts = record(monkeypatch, "report_prompt")
+    harness, _ = reporting(opener, tmp_path)
+    type_keys(harness, "rr\x1b")
+    prompts.clear()
+    opener.sources[-1].push(harness.now)
+    harness.step(4.0)
+    assert not prompts
+
+
+def test_no_report_without_a_hand(opener, monkeypatch, tmp_path):
+    messages = record(monkeypatch, "message")
+    prompts = record(monkeypatch, "report_prompt")
+    harness = Harness(opener, report_folder=tmp_path / "reports")
+    harness.live()
+    harness.press("r")
+    harness.step()
+    assert messages[-1] == ("No hand to report",)
+    assert not prompts
+
+
+def test_settings_are_saved_as_they_change(opener, tmp_path):
+    file = tmp_path / "settings.json"
+    harness = Harness(opener, "MacBook Air Camera", "Desk Camera", settings_file=file)
+    harness.live()
+    assert not file.exists()  # picking a camera by itself is not a choice to remember
+    type_keys(harness, "v]c")
+    harness.live()
+    saved = storage.load_settings(file)
+    assert (saved.mirror, saved.smoothing, saved.camera) == (False, "strong", "Desk Camera")
+
+
+def test_saved_smoothing_is_used(opener, monkeypatch):
+    messages = record(monkeypatch, "message")
+    harness = Harness(opener, settings=storage.Settings(smoothing="off"))
+    harness.live()
+    harness.press("]")
+    harness.step()
+    assert messages[-1] == ("Smoothing: light",)
+
+
+def test_a_video_is_not_remembered_as_the_camera(opener, tmp_path):
+    file = tmp_path / "settings.json"
+    harness = Harness(opener, "a.mp4", "b.mp4", settings_file=file, remember_camera=False)
+    harness.live()
+    harness.press("c")
+    harness.live()
+    assert opener.opened == ["a.mp4", "b.mp4"]
+    assert not file.exists()
