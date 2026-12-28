@@ -25,7 +25,8 @@ from tenfold.camera import (
     open_video_source,
     permission_help,
 )
-from tenfold.detector import Detector, HandDetector, HandObservation, ModelError
+from tenfold.detector import Detector, HandDetector, ModelError
+from tenfold.tracking import HandState, Tracker
 from tenfold.ui import hud, skeleton, theme
 
 log = logging.getLogger(__name__)
@@ -107,7 +108,8 @@ class App:
         self.fullscreen = False
         self.skeleton_only = False
         self._detector = detector
-        self._hands: list[HandObservation] = []  # found in the camera frame on screen
+        self._tracker = Tracker()
+        self._state = HandState()  # the hands as of the camera frame on screen
         self._inference_ms: float | None = None
         self._clock = clock
         self._fps = hud.FpsMeter()
@@ -162,6 +164,8 @@ class App:
                 self._say("No other camera found", now)
         elif pressed == "d":
             self.debug = not self.debug
+        elif pressed in ("[", "]"):
+            self._change_smoothing(1 if pressed == "]" else -1, now)
         self._drawn_at = -math.inf
         return True
 
@@ -174,8 +178,15 @@ class App:
                 image = np.full_like(frame, theme.BACKGROUND)
             else:
                 image = cv2.flip(frame, 1) if self.mirror else frame.copy()
-            for hand in self._hands:
-                skeleton.draw_hand(image, hand.image_px, hand.handedness, mirrored=self.mirror)
+            for hand in self._state.hands:
+                skeleton.draw_hand(
+                    image,
+                    hand.observation.image_px,
+                    hand.side,
+                    raised=hand.raised,
+                    mirrored=self.mirror,
+                )
+            hud.total(image, self._state.total)
         if self.debug:
             size = "no picture" if frame is None else f"{frame.shape[1]} x {frame.shape[0]}"
             lines = [f"FPS {self._fps.value(now):.1f}"]
@@ -191,12 +202,19 @@ class App:
         self._message, self._message_until = message, now + config.MESSAGE_S
         self._drawn_at = -math.inf
 
+    def _change_smoothing(self, step: int, now: float) -> None:
+        levels = list(config.SMOOTHING_LEVELS)
+        wanted = levels.index(self._tracker.smoothing) + step
+        self._tracker.smoothing = levels[max(0, min(wanted, len(levels) - 1))]
+        self._say(f"Smoothing: {self._tracker.smoothing}", now)
+
     def _find_hands(self, frame: np.ndarray, now: float) -> None:
         if self._detector is None:
             return
         started = time.perf_counter()
-        self._hands = self._detector.detect(frame, int(now * 1000))
+        found = self._detector.detect(frame, int(now * 1000))
         taken = (time.perf_counter() - started) * 1000
+        self._state = self._tracker.update(found, frame.shape[1], now)
         previous = taken if self._inference_ms is None else self._inference_ms
         self._inference_ms = previous + config.INFERENCE_SMOOTHING * (taken - previous)
 
@@ -211,7 +229,8 @@ class App:
             self._fps.tick(now)
             self._find_hands(frame, now)
         elif frame is None:
-            self._hands = []
+            self._tracker.reset()
+            self._state = HandState()
         self._frame, self._drawn_at = frame, now
         self.window.show(self.compose(frame, now))
 

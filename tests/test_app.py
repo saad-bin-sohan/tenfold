@@ -37,11 +37,14 @@ class FakeWindow:
 
 
 class FakeDetector:
-    """Always finds one hand, with its wrist at (1000, 500) in the camera frame."""
+    """Always finds one open hand, with its wrist at (1000, 500) in the camera frame."""
 
     def __init__(self) -> None:
         points = np.array([(1000, 500)] + [(900 + 10 * i, 300) for i in range(20)], float)
-        self.hand = HandObservation("Left", 0.9, points, np.zeros((21, 3)))
+        world = np.zeros((21, 3))
+        world[[6, 10, 14, 18]] = (0, -0.05, 0)  # middle joints
+        world[[8, 12, 16, 20]] = (0, -0.10, 0)  # tips, twice as far from the wrist
+        self.hand = HandObservation("Left", 0.9, points, world)
         self.times: list[int] = []
         self.closed = False
 
@@ -77,6 +80,14 @@ class Harness:
         self.opener.sources[-1].push(self.now, frame)
         self.step()
         self.step()
+        return self.window.shown[-1]
+
+    def hold(self, frame: np.ndarray | None = None) -> np.ndarray:
+        """Like `live`, then enough further frames for a hand to count."""
+        self.live(frame)
+        for _ in range(3):
+            self.opener.sources[-1].push(self.now, None if frame is None else frame.copy())
+            self.step()
         return self.window.shown[-1]
 
 
@@ -147,9 +158,9 @@ def test_run_opens_the_camera_and_releases_everything_on_quit(opener):
 def test_messages_name_the_camera_and_then_go_away(opener):
     harness = Harness(opener)
     with_message = harness.live()
-    assert with_message.any()  # "Camera: ..." on an otherwise black frame
+    assert with_message[:200].any()  # "Camera: ..." at the top of a black frame
     harness.step(2.5)
-    assert not harness.window.shown[-1].any()
+    assert not harness.window.shown[-1][:200].any()
 
 
 def test_d_shows_the_debug_overlay(opener):
@@ -195,14 +206,14 @@ def test_looks_for_hands_once_in_each_new_frame(opener):
 
 @pytest.mark.parametrize(("mirror", "wrist_x"), [(True, 280), (False, 1000)])
 def test_skeleton_is_drawn_where_the_hand_appears(opener, mirror, wrist_x):
-    shown = Harness(opener, detector=FakeDetector(), mirror=mirror).live()
+    shown = Harness(opener, detector=FakeDetector(), mirror=mirror).hold()
     assert tuple(shown[500, wrist_x]) == theme.TEXT
     assert tuple(shown[500, 1280 - wrist_x]) == (0, 0, 0)
 
 
 def test_s_hides_the_camera_picture_but_not_the_skeleton(opener):
     harness = Harness(opener, detector=FakeDetector(), mirror=False)
-    harness.live(half_white())
+    harness.hold(half_white())
     harness.press("s")
     harness.step()
     shown = harness.window.shown[-1]
@@ -219,6 +230,36 @@ def test_debug_overlay_shows_how_long_detection_takes(opener, monkeypatch):
     harness = Harness(opener, detector=FakeDetector(), debug=True)
     harness.live()
     assert any(line.startswith("inference ") and line.endswith(" ms") for line in panels[-1])
+
+
+def test_total_is_a_dash_until_a_hand_has_been_seen_for_a_moment(opener, monkeypatch):
+    totals: list[int | None] = []
+    monkeypatch.setattr(hud, "total", lambda image, value: totals.append(value))
+    harness = Harness(opener, detector=FakeDetector())
+    harness.live()
+    assert totals[-1] is None
+    harness.hold()
+    assert totals[-1] == 5
+
+
+def test_no_total_without_a_camera_picture(opener, monkeypatch):
+    totals: list[int | None] = []
+    monkeypatch.setattr(hud, "total", lambda image, value: totals.append(value))
+    Harness(opener).step()
+    assert totals == []
+
+
+def test_bracket_keys_change_the_smoothing(opener, monkeypatch):
+    messages: list[str] = []
+    monkeypatch.setattr(hud, "message", lambda image, string: messages.append(string))
+    harness = Harness(opener)
+    harness.live()
+    for key in "]][[[[":
+        harness.press(key)
+        harness.step()
+    levels = [m.removeprefix("Smoothing: ") for m in messages if m.startswith("Smoothing")]
+    assert list(dict.fromkeys(levels)) == ["strong", "balanced", "light", "off"]
+    assert levels[-1] == "off"  # stays at the last level
 
 
 @pytest.mark.parametrize(

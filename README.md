@@ -2,8 +2,9 @@
 
 A finger counter for your webcam, with small games to come.
 
-Work in progress: the app currently shows a live, mirrored camera picture and draws a skeleton on up
-to two hands, each labelled Left or Right. Counting is next.
+Work in progress: the app counts the raised fingers on up to two hands, 0 to 10, from a live,
+mirrored camera picture. Raised fingers light up, folded ones are dim, and the total is shown at the
+bottom. A closed hand is `0`; no hand is `—`.
 
 ## Run
 
@@ -23,6 +24,7 @@ when asked.
 |---|---|
 | `Q` or close the window | Quit |
 | `S` | Hide or show the camera picture; the skeletons stay |
+| `[` `]` | Less or more smoothing of the count |
 | `F` | Full screen on or off |
 | `V` | Mirror on or off |
 | `C` | Next camera |

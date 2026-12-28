@@ -1,4 +1,5 @@
 import numpy as np
+import pytest
 
 from tenfold.ui import draw, hud
 
@@ -36,3 +37,21 @@ def test_frame_rate():
         meter.tick(number / 30)
     assert round(meter.value(2.0)) == 30
     assert meter.value(10.0) == 0.0
+
+
+@pytest.mark.parametrize(("value", "written"), [(None, "—"), (0, "0"), (10, "10")])
+def test_total_is_written_at_the_bottom_centre(monkeypatch, value, written):
+    texts: list[str] = []
+    real_text = draw.text
+
+    def record(image, string, *args, **style):
+        texts.append(string)
+        real_text(image, string, *args, **style)
+
+    monkeypatch.setattr(draw, "text", record)
+    image = np.zeros((720, 1280, 3), np.uint8)
+    hud.total(image, value)
+    rows, columns = np.nonzero(image.any(axis=2))
+    assert written in texts
+    assert rows.min() > 500
+    assert 500 < columns.min() < columns.max() < 780

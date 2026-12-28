@@ -38,3 +38,26 @@ MAX_HANDS = 2
 MIN_DETECTION_CONFIDENCE = 0.4  # 0.5 missed more close-up hands
 MIN_PRESENCE_CONFIDENCE = 0.5
 MIN_TRACKING_CONFIDENCE = 0.5
+
+# Which fingers are raised. A finger's ratio is |tip - wrist| / |middle joint - wrist| in 3D;
+# the thumb gets a probability from a small network. Both switch on and off at different values.
+FINGER_RAISED = 1.20  # for the first reading of a hand
+FINGER_ON = 1.22
+FINGER_OFF = 1.18
+THUMB_MODEL_PATH = Path(__file__).parent / "assets" / "thumb_model.json"
+THUMB_RAISED = 0.5
+THUMB_ON = 0.6
+THUMB_OFF = 0.4
+FLAT_THUMB_MAX_BEND_DEG = 60.0  # an open hand with a thumb straighter than this counts it
+
+# Following hands
+MATCH_LIMIT = 0.25  # share of the frame width a wrist may move between two frames
+CONFIRM_S = 0.1  # a new hand counts once it has been seen this long
+GRACE_S = 0.3  # a hand that goes missing keeps its count this long
+SIDE_VOTE_S = 1.0  # Left or Right is the majority over this long
+
+# Smoothing: how far back the readings of a finger are compared, by level
+SMOOTHING_LEVELS = {"off": 0.0, "light": 0.1, "balanced": 0.2, "strong": 0.4}  # seconds
+DEFAULT_SMOOTHING = "balanced"
+STABLE_PERCENT = 70  # share of those readings that must agree before a finger flips
+MIN_READINGS = 2  # compared even when they are further apart than the level says

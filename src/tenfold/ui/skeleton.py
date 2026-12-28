@@ -1,6 +1,7 @@
-"""Hand skeletons, each with a Left or Right label."""
+"""Hand skeletons with raised fingers picked out, each with a Left or Right label."""
 
 import itertools
+from collections.abc import Sequence
 
 import cv2
 import numpy as np
@@ -8,16 +9,24 @@ import numpy as np
 from tenfold.ui import draw, theme
 
 # Landmark numbers: the wrist is 0, then four points along each finger, thumb to pinky.
-PALM = ((0, 1), (0, 5), (5, 9), (9, 13), (13, 17), (0, 17))
-FINGERS = ((1, 2, 3, 4), (5, 6, 7, 8), (9, 10, 11, 12), (13, 14, 15, 16), (17, 18, 19, 20))
-BONES = PALM + tuple(bone for finger in FINGERS for bone in itertools.pairwise(finger))
+PALM = ((0, 5), (5, 9), (9, 13), (13, 17), (0, 17))
+# Thumb to pinky, each ending at the tip. The thumb is drawn from the wrist.
+FINGERS = ((0, 1, 2, 3, 4), (5, 6, 7, 8), (9, 10, 11, 12), (13, 14, 15, 16), (17, 18, 19, 20))
 
 
-def draw_hand(image: np.ndarray, points: np.ndarray, label: str, *, mirrored: bool) -> None:
+def draw_hand(
+    image: np.ndarray,
+    points: np.ndarray,
+    label: str,
+    *,
+    raised: Sequence[bool],
+    mirrored: bool,
+) -> None:
     """Draw one hand on the picture being shown.
 
     `points` are the 21 landmarks in pixels of the unmirrored camera frame. With `mirrored`
-    the picture is the flipped frame, so the points are flipped to match.
+    the picture is the flipped frame, so the points are flipped to match. `raised` says which
+    fingers are up, thumb to pinky.
     """
     if mirrored:
         points = points * (-1, 1) + (image.shape[1], 0)
@@ -27,14 +36,26 @@ def draw_hand(image: np.ndarray, points: np.ndarray, label: str, *, mirrored: bo
         return max(1, round(pixels * scale))
 
     spots = [(round(x), round(y)) for x, y in points.tolist()]
-    # A dark edge under light lines keeps the hand visible against any background.
-    for color, thickness in ((theme.SHADOW, 6), (theme.BONE, 3)):
-        for start, end in BONES:
-            cv2.line(image, spots[start], spots[end], color, size(thickness), cv2.LINE_AA)
+    lit: list[tuple[int, int]] = []
+    folded: list[tuple[int, int]] = []
+    for finger, up in zip(FINGERS, raised, strict=True):
+        (lit if up else folded).extend(itertools.pairwise(finger))
+    # Raised fingers go last, so that nothing is drawn over them.
+    layers = ((folded, theme.DIM), (PALM, theme.BONE), (lit, theme.ACCENT))
+    # A dark edge under the lines keeps the hand visible against any background.
+    for bones, _ in layers:
+        for start, end in bones:
+            cv2.line(image, spots[start], spots[end], theme.SHADOW, size(6), cv2.LINE_AA)
+    for bones, color in layers:
+        for start, end in bones:
+            cv2.line(image, spots[start], spots[end], color, size(3), cv2.LINE_AA)
     for number, spot in enumerate(spots):
         radius = 7 if number == 0 else 4
         cv2.circle(image, spot, size(radius + 1.5), theme.SHADOW, -1, cv2.LINE_AA)
         cv2.circle(image, spot, size(radius), theme.TEXT, -1, cv2.LINE_AA)
+    for finger, up in zip(FINGERS, raised, strict=True):
+        if up:
+            cv2.circle(image, spots[finger[-1]], size(11), theme.ACCENT, size(3), cv2.LINE_AA)
     _label(image, points, label, scale)
 
 

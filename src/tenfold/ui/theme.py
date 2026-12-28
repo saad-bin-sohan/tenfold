@@ -13,4 +13,5 @@ ACCENT = (151, 221, 70)  # mint
 TEXT = (244, 242, 240)
 MUTED = (164, 157, 151)
 BONE = (198, 194, 190)  # hand skeleton lines
+DIM = (120, 112, 106)  # folded fingers
 SHADOW = (24, 22, 20)

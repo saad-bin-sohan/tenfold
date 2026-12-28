@@ -25,6 +25,34 @@ def status_screen(title: str, lines: Sequence[str], hint: str) -> np.ndarray:
     return image
 
 
+def total(image: np.ndarray, value: int | None) -> None:
+    """The number of raised fingers, large, at the bottom. A dash when no hand is there."""
+    scale = image.shape[0] / 720
+    width, height = round(220 * scale), round(150 * scale)
+    middle, top = image.shape[1] // 2, image.shape[0] - round(50 * scale) - height
+    draw.panel(image, middle - width // 2, top, width, height, radius=round(20 * scale))
+    number = "—" if value is None else str(value)
+    draw.text(
+        image,
+        number,
+        middle,
+        top + round(112 * scale),
+        round(124 * scale),
+        weight=theme.BOLD,
+        center=True,
+    )
+    draw.text(
+        image,
+        "TOTAL",
+        middle,
+        top + round(136 * scale),
+        round(18 * scale),
+        color=theme.MUTED,
+        weight=theme.BOLD,
+        center=True,
+    )
+
+
 def message(image: np.ndarray, string: str) -> None:
     """A short notice at the top of the picture."""
     scale = image.shape[0] / 720
