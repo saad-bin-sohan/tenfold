@@ -41,7 +41,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.command == "doctor":
             from tenfold.doctor import run_doctor
 
-            return run_doctor(camera=not args.no_camera)
+            return run_doctor(camera=not args.no_camera, debug=args.debug)
         from tenfold.app import run_app
 
         return run_app(

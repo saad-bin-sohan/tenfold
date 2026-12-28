@@ -8,6 +8,8 @@ import pytest
 from tenfold import macos
 from tenfold.app import App, Window, screen_text
 from tenfold.camera import Camera, CameraController, CameraError, Status
+from tenfold.detector import HandObservation
+from tenfold.ui import hud, theme
 
 
 class FakeWindow:
@@ -29,6 +31,23 @@ class FakeWindow:
 
     def set_fullscreen(self, on):
         self.fullscreen.append(on)
+
+    def close(self):
+        self.closed = True
+
+
+class FakeDetector:
+    """Always finds one hand, with its wrist at (1000, 500) in the camera frame."""
+
+    def __init__(self) -> None:
+        points = np.array([(1000, 500)] + [(900 + 10 * i, 300) for i in range(20)], float)
+        self.hand = HandObservation("Left", 0.9, points, np.zeros((21, 3)))
+        self.times: list[int] = []
+        self.closed = False
+
+    def detect(self, frame_bgr, timestamp_ms):
+        self.times.append(timestamp_ms)
+        return [self.hand]
 
     def close(self):
         self.closed = True
@@ -159,6 +178,47 @@ def test_keeps_running_on_the_error_screen(opener):
     assert harness.step()
     assert harness.camera.status is Status.FAILED
     assert harness.window.shown[-1].shape == (720, 1280, 3)
+
+
+def test_looks_for_hands_once_in_each_new_frame(opener):
+    detector = FakeDetector()
+    harness = Harness(opener, detector=detector)
+    harness.live()
+    harness.step(0.5)  # redrawn without a new frame
+    harness.press("v")
+    assert len(detector.times) == 1
+    opener.sources[-1].push(harness.now)
+    harness.step()
+    assert len(detector.times) == 2
+    assert detector.times[1] > detector.times[0]
+
+
+@pytest.mark.parametrize(("mirror", "wrist_x"), [(True, 280), (False, 1000)])
+def test_skeleton_is_drawn_where_the_hand_appears(opener, mirror, wrist_x):
+    shown = Harness(opener, detector=FakeDetector(), mirror=mirror).live()
+    assert tuple(shown[500, wrist_x]) == theme.TEXT
+    assert tuple(shown[500, 1280 - wrist_x]) == (0, 0, 0)
+
+
+def test_s_hides_the_camera_picture_but_not_the_skeleton(opener):
+    harness = Harness(opener, detector=FakeDetector(), mirror=False)
+    harness.live(half_white())
+    harness.press("s")
+    harness.step()
+    shown = harness.window.shown[-1]
+    assert tuple(shown[600, 80]) == theme.BACKGROUND  # was white
+    assert tuple(shown[500, 1000]) == theme.TEXT
+    harness.press("s")
+    harness.step()
+    assert harness.window.shown[-1][600, 80].tolist() == [255, 255, 255]
+
+
+def test_debug_overlay_shows_how_long_detection_takes(opener, monkeypatch):
+    panels: list[list[str]] = []
+    monkeypatch.setattr(hud, "debug_panel", lambda image, lines: panels.append(lines))
+    harness = Harness(opener, detector=FakeDetector(), debug=True)
+    harness.live()
+    assert any(line.startswith("inference ") and line.endswith(" ms") for line in panels[-1])
 
 
 @pytest.mark.parametrize(

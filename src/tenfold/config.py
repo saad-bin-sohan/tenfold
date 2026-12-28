@@ -23,6 +23,7 @@ WAIT_KEY_MS = 5
 MESSAGE_S = 2.0
 IDLE_REDRAW_S = 0.25
 FPS_SPAN_S = 1.0
+INFERENCE_SMOOTHING = 0.1  # share of each new timing in the number shown in the debug overlay
 
 # Hand model
 MODEL_PATH = Path(__file__).parent / "assets" / "hand_landmarker.task"
@@ -31,3 +32,9 @@ MODEL_URL = (
     "https://storage.googleapis.com/mediapipe-models/hand_landmarker/"
     "hand_landmarker/float16/latest/hand_landmarker.task"
 )
+
+# Hand detection
+MAX_HANDS = 2
+MIN_DETECTION_CONFIDENCE = 0.4  # 0.5 missed more close-up hands
+MIN_PRESENCE_CONFIDENCE = 0.5
+MIN_TRACKING_CONFIDENCE = 0.5

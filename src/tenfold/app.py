@@ -1,5 +1,7 @@
 """The window and the main loop."""
 
+import contextlib
+import logging
 import math
 import sys
 import time
@@ -23,7 +25,10 @@ from tenfold.camera import (
     open_video_source,
     permission_help,
 )
-from tenfold.ui import hud
+from tenfold.detector import Detector, HandDetector, HandObservation, ModelError
+from tenfold.ui import hud, skeleton, theme
+
+log = logging.getLogger(__name__)
 
 
 class Display(Protocol):
@@ -90,6 +95,7 @@ class App:
         camera: CameraController,
         window: Display,
         *,
+        detector: Detector | None = None,
         mirror: bool = True,
         debug: bool = False,
         clock: Callable[[], float] = time.monotonic,
@@ -99,6 +105,10 @@ class App:
         self.mirror = mirror
         self.debug = debug
         self.fullscreen = False
+        self.skeleton_only = False
+        self._detector = detector
+        self._hands: list[HandObservation] = []  # found in the camera frame on screen
+        self._inference_ms: float | None = None
         self._clock = clock
         self._fps = hud.FpsMeter()
         self._message = ""
@@ -144,6 +154,9 @@ class App:
         elif pressed == "v":
             self.mirror = not self.mirror
             self._say(f"Mirror {'on' if self.mirror else 'off'}", now)
+        elif pressed == "s":
+            self.skeleton_only = not self.skeleton_only
+            self._say(f"Skeleton view {'on' if self.skeleton_only else 'off'}", now)
         elif pressed == "c":
             if not self.camera.switch(now):
                 self._say("No other camera found", now)
@@ -157,18 +170,19 @@ class App:
             text = screen_text(self.camera.status, self.camera.name, self.camera.reason)
             image = hud.status_screen(*text)
         else:
-            image = cv2.flip(frame, 1) if self.mirror else frame.copy()
+            if self.skeleton_only:
+                image = np.full_like(frame, theme.BACKGROUND)
+            else:
+                image = cv2.flip(frame, 1) if self.mirror else frame.copy()
+            for hand in self._hands:
+                skeleton.draw_hand(image, hand.image_px, hand.handedness, mirrored=self.mirror)
         if self.debug:
             size = "no picture" if frame is None else f"{frame.shape[1]} x {frame.shape[0]}"
-            hud.debug_panel(
-                image,
-                [
-                    f"FPS {self._fps.value(now):.1f}",
-                    size,
-                    self.camera.name,
-                    f"mirror {'on' if self.mirror else 'off'}",
-                ],
-            )
+            lines = [f"FPS {self._fps.value(now):.1f}"]
+            if frame is not None and self._inference_ms is not None:
+                lines.append(f"inference {self._inference_ms:.1f} ms")
+            lines += [size, self.camera.name, f"mirror {'on' if self.mirror else 'off'}"]
+            hud.debug_panel(image, lines)
         if self._message:
             hud.message(image, self._message)
         return image
@@ -176,6 +190,15 @@ class App:
     def _say(self, message: str, now: float) -> None:
         self._message, self._message_until = message, now + config.MESSAGE_S
         self._drawn_at = -math.inf
+
+    def _find_hands(self, frame: np.ndarray, now: float) -> None:
+        if self._detector is None:
+            return
+        started = time.perf_counter()
+        self._hands = self._detector.detect(frame, int(now * 1000))
+        taken = (time.perf_counter() - started) * 1000
+        previous = taken if self._inference_ms is None else self._inference_ms
+        self._inference_ms = previous + config.INFERENCE_SMOOTHING * (taken - previous)
 
     def _draw(self, now: float) -> None:
         frame = self.camera.frame() if self.camera.status is Status.LIVE else None
@@ -186,6 +209,9 @@ class App:
             return
         if new:
             self._fps.tick(now)
+            self._find_hands(frame, now)
+        elif frame is None:
+            self._hands = []
         self._frame, self._drawn_at = frame, now
         self.window.show(self.compose(frame, now))
 
@@ -193,6 +219,11 @@ class App:
 def run_app(*, camera_index: int | None, video: Path | None, mirror: bool, debug: bool) -> int:
     if debug:
         cv2.utils.logging.setLogLevel(cv2.utils.logging.LOG_LEVEL_INFO)
+    try:
+        detector = HandDetector(quiet=not debug)
+    except ModelError as error:
+        log.error("%s", error)
+        return 1
     if video is not None:
         only = Camera(0, video.name)
         camera = CameraController(lambda: [only], lambda _: open_video_source(video))
@@ -206,5 +237,7 @@ def run_app(*, camera_index: int | None, video: Path | None, mirror: bool, debug
             choose=choose,
             wait_for_permission=sys.platform == "darwin",
         )
-    App(camera, Window(config.APP_NAME), mirror=mirror, debug=debug).run()
+    with contextlib.closing(detector):
+        window = Window(config.APP_NAME)
+        App(camera, window, detector=detector, mirror=mirror, debug=debug).run()
     return 0

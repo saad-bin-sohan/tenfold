@@ -1,12 +1,13 @@
 """`tenfold doctor`: check that everything the app needs is working."""
 
-import hashlib
+import contextlib
 import platform
 import sys
 import time
 from collections.abc import Callable, Sequence
 from importlib import metadata
-from pathlib import Path
+
+import numpy as np
 
 from tenfold import config
 from tenfold.camera import (
@@ -19,22 +20,7 @@ from tenfold.camera import (
     open_camera_source,
     permission_help,
 )
-
-
-def model_problem(path: Path = config.MODEL_PATH) -> str | None:
-    """Why the hand model cannot be used and how to get a good copy, or None if it is fine."""
-    if path.is_file():
-        with path.open("rb") as file:
-            if hashlib.file_digest(file, "sha256").hexdigest() == config.MODEL_SHA256:
-                return None
-        what = "does not match its checksum"
-    else:
-        what = "is missing"
-    return (
-        f"hand model {what}: {path}\n"
-        f'        download it with: curl -fL -o "{path}" {config.MODEL_URL}\n'
-        f"        expected SHA-256: {config.MODEL_SHA256}"
-    )
+from tenfold.detector import Detector, HandDetector, model_problem
 
 
 def _version(package: str) -> str | None:
@@ -53,9 +39,11 @@ def _system() -> str:
 def run_doctor(
     *,
     camera: bool = True,
+    debug: bool = False,
     write: Callable[[str], None] = print,
     find: Callable[[], Sequence[Camera]] = list_cameras,
     open_source: Callable[[Camera], FrameSource] = open_camera_source,
+    load_detector: Callable[..., Detector] = HandDetector,
 ) -> int:
     """Exit code 0 means healthy."""
     healthy = True
@@ -67,7 +55,7 @@ def run_doctor(
 
     write("Tenfold doctor")
     check(sys.version_info[:2] == (3, 14), f"Python {platform.python_version()} ({_system()})")
-    # Read from package metadata: importing MediaPipe is slow and noisy.
+    # Read from package metadata, so a package that cannot be imported is still listed.
     for package in ("mediapipe", "opencv-contrib-python", "numpy"):
         version = _version(package)
         check(version is not None, f"{package} {version or 'is not installed'}")
@@ -75,10 +63,24 @@ def run_doctor(
         check(False, "opencv-python is also installed and clashes with the other; remove it")
     problem = model_problem()
     check(problem is None, problem or "hand model verified")
+    if problem is None:
+        _check_detector(check, lambda: load_detector(quiet=not debug))
     if camera:
         _check_camera(check, write, find, open_source)
     write("All checks passed." if healthy else "Some checks failed.")
     return 0 if healthy else 1
+
+
+def _check_detector(check: Callable[[bool, str], None], load: Callable[[], Detector]) -> None:
+    """Load the model and run it once, on a blank picture."""
+    blank = np.zeros((config.FRAME_HEIGHT, config.FRAME_WIDTH, 3), np.uint8)
+    try:
+        with contextlib.closing(load()) as detector:
+            detector.detect(blank, 0)
+    except Exception as error:  # whatever stops MediaPipe here is what the user needs to see
+        check(False, f"hand tracking does not run: {type(error).__name__}: {error}")
+    else:
+        check(True, "hand tracking runs on a blank frame")
 
 
 def _check_camera(

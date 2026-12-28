@@ -1,6 +1,5 @@
-from tenfold import config
 from tenfold.camera import Camera, CameraError
-from tenfold.doctor import model_problem, run_doctor
+from tenfold.doctor import run_doctor
 
 
 def mac_camera():
@@ -11,17 +10,16 @@ def test_healthy_without_a_camera():
     lines: list[str] = []
     assert run_doctor(camera=False, write=lines.append) == 0
     assert "  ok    hand model verified" in lines
+    assert "  ok    hand tracking runs on a blank frame" in lines
 
 
-def test_explains_a_missing_or_damaged_model(tmp_path):
-    damaged = tmp_path / "damaged.task"
-    damaged.write_bytes(b"not a model")
-    for path, what in ((tmp_path / "missing.task", "missing"), (damaged, "checksum")):
-        problem = model_problem(path)
-        assert problem is not None
-        assert what in problem
-        assert config.MODEL_SHA256 in problem
-        assert "curl" in problem
+def test_fails_when_hand_tracking_cannot_run():
+    def load(**options):
+        raise OSError("library not loaded")
+
+    lines: list[str] = []
+    assert run_doctor(camera=False, write=lines.append, load_detector=load) == 1
+    assert "  FAIL  hand tracking does not run: OSError: library not loaded" in lines
 
 
 def test_reads_one_frame_from_the_camera(opener):

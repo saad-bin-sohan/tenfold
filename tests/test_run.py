@@ -8,6 +8,7 @@ import pytest
 
 from tenfold import app
 from tenfold.camera import Camera
+from tenfold.detector import ModelError
 
 
 class SelfQuittingWindow:
@@ -65,3 +66,14 @@ def test_plays_a_video_file(tmp_path, window):
     window.done = lambda: (240, 320, 3) in window.shown
     assert app.run_app(camera_index=None, video=path, mirror=True, debug=False) == 0
     assert (240, 320, 3) in window.shown
+
+
+def test_stops_before_opening_anything_if_the_model_is_unusable(monkeypatch, window, caplog):
+    def refuse(**options):
+        raise ModelError("hand model is missing: download it")
+
+    monkeypatch.setattr(app, "HandDetector", refuse)
+    monkeypatch.setattr(app, "list_cameras", lambda: pytest.fail("looked for a camera"))
+    assert app.run_app(camera_index=None, video=None, mirror=True, debug=False) == 1
+    assert "download it" in caplog.text
+    assert not window.shown
