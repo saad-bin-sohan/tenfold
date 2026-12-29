@@ -5,6 +5,7 @@ from collections import Counter
 
 import numpy as np
 import pytest
+from games import GameTable
 
 from tenfold import config, fingers
 from tenfold.detector import HandObservation
@@ -39,39 +40,23 @@ def hands(*shapes: str) -> HandState:
     return HandState(tuple(found))
 
 
-class Table:
+class Table(GameTable):
     """A game, its clock, its random source and the hands in front of it."""
 
     def __init__(
         self, *, seed: int = 1, wins: int = 0, losses: int = 0, frame: float = 1 / 30
     ) -> None:
+        super().__init__(frame)
         self.saved: list[tuple[int, int]] = []
         self.rng = random.Random(seed)
         self.game = RockPaperScissors(
             rng=self.rng, wins=wins, losses=losses, save_tally=lambda *t: self.saved.append(t)
         )
-        self.frame = frame  # seconds between two updates
-        self.now = 100.0
         self.shapes: tuple[str, ...] = (PAPER,)
         self.step()
 
-    def step(self, seconds: float | None = None) -> ModeRequest | None:
-        self.now += self.frame if seconds is None else seconds
-        return self.game.update(hands(*self.shapes), self.now)
-
-    def run(self, seconds: float) -> ModeRequest | None:
-        """Carry on for a while, or until the game asks for another screen."""
-        for _ in range(round(seconds / self.frame)):
-            if (request := self.step()) is not None:
-                return request
-        return None
-
-    def until(self, phase: Phase) -> None:
-        for _ in range(round(30 / self.frame)):
-            if self.game.phase is phase:
-                return
-            self.step()
-        pytest.fail(f"still {self.game.phase} after 30 s")
+    def seen(self):
+        return hands(*self.shapes)
 
     def countdown(self) -> Move:
         """Show a hand until the next countdown starts. Returns the computer's choice."""

@@ -16,6 +16,7 @@ from tenfold.camera import (
     Status,
     Stream,
     fit_within,
+    list_cameras,
     open_camera,
     open_video_source,
 )
@@ -57,11 +58,14 @@ class ScriptedCapture:
         self.frames = [np.full((4, 4, 3), i, np.uint8) for i in range(count)]
         self.released = False
 
-    def read(self):
+    def grab(self):
         if self.frames:
-            return True, self.frames.pop(0)
+            return True
         time.sleep(0.01)
-        return False, None
+        return False
+
+    def retrieve(self):
+        return True, self.frames.pop(0)
 
     def set(self, prop, value, /):
         return False
@@ -83,12 +87,35 @@ def test_stream_keeps_the_newest_frame_and_releases_the_capture():
 
 def test_stream_says_why_its_reader_died():
     class Unplugged(ScriptedCapture):
-        def read(self):
+        def grab(self):
             raise RuntimeError("unplugged")
 
     stream = Stream(Unplugged(0))
     wait_until(lambda: stream.error)
     assert "unplugged" in stream.error
+    stream.close()
+
+
+class StalledDirectShow(ScriptedCapture):
+    """A DirectShow camera that has stopped. OpenCV still grabs, and read() reports success
+    with a picture that was never filled; only retrieve() says there is none."""
+
+    def grab(self):
+        time.sleep(0.01)
+        return True
+
+    def retrieve(self):
+        return False, np.zeros((4, 4, 3), np.uint8)
+
+    def read(self):
+        return self.grab(), self.retrieve()[1]
+
+
+def test_a_picture_that_was_never_filled_is_not_a_frame():
+    stream = Stream(StalledDirectShow(0))
+    wait_until(lambda: stream.failed_reads >= 3 or stream.latest.get()[0] >= 3)
+    assert stream.latest.get()[0] == 0
+    assert not stream.error
     stream.close()
 
 
@@ -334,7 +361,31 @@ def test_reason_for_a_mac_camera_that_will_not_open(fake_opencv, capfd, said, re
     assert said.decode() in capfd.readouterr().err  # still shown in the terminal
 
 
-def test_windows_tries_the_second_backend_and_asks_for_mjpg_first(fake_opencv):
+WINDOWS = Camera(0, "USB", ((cv2.CAP_DSHOW, 0), (cv2.CAP_MSMF, 0)))
+SIZE = [cv2.CAP_PROP_FRAME_WIDTH, cv2.CAP_PROP_FRAME_HEIGHT]
+
+
+def test_directshow_is_asked_for_mjpg_after_everything_else(fake_opencv):
+    fake_opencv.working = (cv2.CAP_DSHOW,)
+    open_camera(WINDOWS, "win32")
+    assert fake_opencv.settings == [cv2.CAP_PROP_FPS, *SIZE, cv2.CAP_PROP_FOURCC]
+
+
+def test_windows_falls_back_to_media_foundation(fake_opencv):
     fake_opencv.working = (cv2.CAP_MSMF,)
-    open_camera(Camera(0, "USB", ((cv2.CAP_DSHOW, 0), (cv2.CAP_MSMF, 0))), "win32")
-    assert fake_opencv.settings[:2] == [cv2.CAP_PROP_FOURCC, cv2.CAP_PROP_FRAME_WIDTH]
+    open_camera(WINDOWS, "win32")
+    assert fake_opencv.settings == [*SIZE, cv2.CAP_PROP_FPS]
+
+
+def test_com_is_running_before_windows_cameras_are_listed(monkeypatch):
+    events: list[object] = []
+    monkeypatch.setattr("tenfold.camera._start_com", lambda: events.append("COM"))
+    monkeypatch.setattr(
+        cv2.videoio_registry, "enumerateDevices", lambda backend: events.append(backend) or []
+    )
+    assert list_cameras("win32") == []
+    assert events == ["COM", cv2.CAP_DSHOW, cv2.CAP_MSMF]
+
+
+def test_listing_the_cameras_of_this_machine_does_not_fail():
+    assert isinstance(list_cameras(), list)  # runs the real code of each system

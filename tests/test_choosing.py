@@ -67,6 +67,16 @@ def test_second_windows_backend_is_matched_by_name():
     assert found[0].sources == ((cv2.CAP_DSHOW, 0), (cv2.CAP_MSMF, 1))
 
 
+def test_cameras_of_one_model_keep_apart_in_the_second_backend():
+    found = find_cameras(
+        [
+            (cv2.CAP_DSHOW, [(0, "Virtual"), (1, "USB"), (2, "USB")]),
+            (cv2.CAP_MSMF, [(0, "USB"), (1, "USB")]),
+        ]
+    )
+    assert [c.sources[1] for c in found[1:]] == [(cv2.CAP_MSMF, 0), (cv2.CAP_MSMF, 1)]
+
+
 def test_backend_order_is_kept_when_only_the_second_one_lists_cameras():
     found = find_cameras([(cv2.CAP_DSHOW, []), (cv2.CAP_MSMF, [(0, "")])])
     assert found == [Camera(0, "Camera 0", ((cv2.CAP_DSHOW, 0), (cv2.CAP_MSMF, 0)))]

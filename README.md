@@ -1,22 +1,42 @@
 # Tenfold
 
-A finger counter for your webcam, with small games.
+A finger counter for your webcam, with small games. It counts the raised fingers on up to two
+hands, 0 to 10, from a live, mirrored picture. Raised fingers light up and folded ones are dim.
+A closed hand is `0`; no hand is `—`.
 
-Work in progress: the app counts the raised fingers on up to two hands, 0 to 10, from a live,
-mirrored camera picture. Raised fingers light up, folded ones are dim. A closed hand is `0`; no
-hand is `—`.
+![Tenfold counting fingers](docs/demo.gif)
 
-## Run
+## Install and run
 
-You need [uv](https://docs.astral.sh/uv/) and either macOS 15 or later on Apple silicon, or
-Windows 10/11 (x64 or ARM64).
+You need a webcam, [Git](https://git-scm.com/downloads), and either macOS 15 or later on Apple
+silicon, or Windows 10/11 (x64 or ARM64). Windows is checked by automated tests, not yet on a
+physical webcam.
 
-```
-uv run tenfold
-```
+1. Install [uv](https://docs.astral.sh/uv/).
+
+   macOS, in Terminal:
+
+   ```
+   curl -LsSf https://astral.sh/uv/install.sh | sh
+   ```
+
+   Windows, in PowerShell:
+
+   ```
+   powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
+   ```
+
+2. Open a new terminal window, then get Tenfold and start it:
+
+   ```
+   git clone https://github.com/saad-bin-sohan/tenfold.git
+   cd tenfold
+   uv run tenfold
+   ```
 
 The first run downloads Python and the libraries. On macOS, allow camera access for your terminal
-when asked.
+when asked. If something does not work, `uv run tenfold doctor` checks each part and says what is
+wrong.
 
 ## Menu and games
 
@@ -91,3 +111,33 @@ uv run pytest
 ## License
 
 [MIT](LICENSE)
+
+## How counting works
+
+- Google's MediaPipe finds 21 points on each hand, in the picture and in 3D.
+- An index, middle, ring or little finger is raised when its tip reaches clearly farther from the
+  wrist than its middle joint does.
+- A thumb moves across the palm, so that test does not suit it. A very small neural network judges
+  nine measurements of its shape, with one extra rule for a flat open hand.
+- Each hand is followed from frame to frame, left or right is decided by a vote, and a finger
+  changes only when most of the latest readings agree. `[` and `]` make that quicker or steadier.
+
+## Privacy
+
+Tenfold processes video on your computer and uploads nothing. Nothing from the camera is saved
+unless you press `P` (a photo) or `R` (a report of hand positions, with no picture). Your settings,
+best scores and match record are kept in a small file on your computer. Google's MediaPipe, which
+does the hand tracking, sends anonymous performance and usage metrics to Google.
+
+## Credits
+
+- Hand tracking: [MediaPipe](https://github.com/google-ai-edge/mediapipe). The hand landmarker
+  model in `src/tenfold/assets/` is Google's, under Apache-2.0.
+- Camera, windows and drawing: [OpenCV](https://opencv.org/).
+- Thumb calibration and test data come from two Apache-2.0 sources: the
+  [Sign Language Digits Dataset](https://github.com/ardamavi/Sign-Language-Digits-Dataset) and
+  [hand-gesture-recognition-mediapipe](https://github.com/kinivi/hand-gesture-recognition-mediapipe).
+
+## Licence
+
+[MIT](LICENSE).

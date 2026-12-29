@@ -5,6 +5,7 @@ import random
 
 import numpy as np
 import pytest
+from games import NumberTable
 
 from tenfold import config
 from tenfold.modes.base import ModeRequest, Screen
@@ -46,34 +47,12 @@ def check_rules(question: str, level) -> int:
     return results[-1]
 
 
-class Table:
-    """A game, its clock and the hands in front of it."""
+class Table(NumberTable):
+    """A math quiz at its table."""
 
     def __init__(self, showing, level=EASY, *, seed=1, best=0, frame=1 / 30) -> None:
-        self.saved: list[int] = []
+        super().__init__(showing, frame)
         self.game = MathQuiz(level, rng=random.Random(seed), best=best, save_best=self.saved.append)
-        self.showing = showing
-        self.frame = frame  # seconds between two updates
-        self.now = 100.0
-        self.total: int | None = None
-
-    def step(self) -> ModeRequest | None:
-        self.now += self.frame
-        return self.game.update(self.showing(self.total), self.now)
-
-    def run(self, seconds: float) -> ModeRequest | None:
-        """Carry on for a while, or until the game asks for another screen."""
-        for _ in range(round(seconds / self.frame)):
-            if (request := self.step()) is not None:
-                return request
-        return None
-
-    def until(self, phase: Phase, limit: float = 200.0) -> None:
-        for _ in range(round(limit / self.frame)):
-            if self.game.phase is phase:
-                return
-            self.step()
-        pytest.fail(f"still {self.game.phase} after {limit} s")
 
     @property
     def answer(self) -> int:
@@ -84,14 +63,9 @@ class Table:
     def wrong(self) -> int:
         return (self.answer + 1) % 11
 
-    def play_round(self, answer_after: float | None) -> None:
-        """Lower the hands, then show the answer after so many seconds, or never."""
-        self.until(Phase.ROUND)
-        shown_at, self.total = self.now, None
-        while self.game.phase is Phase.ROUND:
-            if answer_after is not None and self.now - shown_at >= answer_after - 1e-9:
-                self.total = self.answer
-            self.step()
+    @property
+    def wanted(self) -> int:
+        return self.answer
 
     def texts(self, screen: list[str]) -> set[str]:
         screen.clear()

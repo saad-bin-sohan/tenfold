@@ -4,7 +4,6 @@ import contextlib
 import hashlib
 import os
 import sys
-import tempfile
 from collections.abc import Generator
 from dataclasses import dataclass
 from pathlib import Path
@@ -14,6 +13,7 @@ import cv2
 import numpy as np
 
 from tenfold import config
+from tenfold.native import captured_stderr
 
 # MediaPipe is imported where it is used: it is slow to load, and everything else can then
 # import HandObservation without it.
@@ -65,21 +65,13 @@ def hidden_native_logs(hide: bool = True) -> Generator[None]:
     if not hide or sys.platform == "win32":
         yield
         return
-    sys.stderr.flush()
-    saved = os.dup(2)
-    failed = True
-    with tempfile.TemporaryFile() as sink:
-        os.dup2(sink.fileno(), 2)
-        try:
+    said = bytearray()
+    try:
+        with captured_stderr() as said:
             yield
-            failed = False
-        finally:
-            sys.stderr.flush()
-            os.dup2(saved, 2)
-            os.close(saved)
-            if failed:
-                sink.seek(0)
-                os.write(2, sink.read())
+    except BaseException:
+        os.write(2, said)  # what it printed may say why
+        raise
 
 
 def observations(result: HandLandmarkerResult, width: int, height: int) -> list[HandObservation]:

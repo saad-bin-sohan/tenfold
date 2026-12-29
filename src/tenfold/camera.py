@@ -1,15 +1,15 @@
 """Cameras: listing, choosing, opening and reading.
 
 Cameras are opened on the main thread, because macOS only asks for permission from there.
-A background thread does nothing but read() and keep the newest frame.
+A background thread does nothing but read frames and keep the newest one.
 """
 
 import contextlib
+import ctypes
 import enum
 import logging
 import os
 import sys
-import tempfile
 import threading
 import time
 from collections.abc import Callable, Generator, Sequence
@@ -21,6 +21,7 @@ import cv2
 import numpy as np
 
 from tenfold import config
+from tenfold.native import captured_stderr
 
 log = logging.getLogger("tenfold")
 
@@ -71,21 +72,36 @@ def find_cameras(listings: Sequence[tuple[int, Sequence[tuple[int, str]]]]) -> l
 
     The first backend that lists anything names the cameras. Every other backend is tried
     with the index it gives the same name, because backends can order devices differently.
+    Cameras of one model share a name, so the second of them is matched with the second.
     """
     named_by, devices = next((entry for entry in listings if entry[1]), (None, []))
     cameras = []
-    for index, name in devices:
+    for position, (index, name) in enumerate(devices):
+        twin = sum(other == name for _, other in devices[:position])  # which one of its model
         sources = []
         for backend, others in listings:
             match = index
             if backend != named_by:
-                match = next((i for i, other in others if other == name), index)
+                same = [i for i, other in others if other == name]
+                match = same[twin] if twin < len(same) else index
             sources.append((backend, match))
         cameras.append(Camera(index, name or f"Camera {index}", tuple(sources)))
     return cameras
 
 
+def _start_com() -> None:
+    """Start Windows COM on this thread.
+
+    DirectShow lists no cameras without it, and OpenCV 5.1 does not start it for the list.
+    Starting it again is harmless, and it stays on for as long as the program runs.
+    """
+    if sys.platform == "win32":
+        ctypes.windll.ole32.CoInitialize(None)
+
+
 def list_cameras(platform: str = sys.platform) -> list[Camera]:
+    if platform == "win32":
+        _start_com()
     listings = []
     for backend in backends_for(platform):
         devices: list[tuple[int, str]] = []
@@ -141,29 +157,29 @@ def camera_by_index(cameras: Sequence[Camera], index: int, platform: str = sys.p
 def native_stderr() -> Generator[list[str]]:
     """Collect what native code prints inside the block, then pass it on to the terminal."""
     said: list[str] = []
-    sys.stderr.flush()
-    saved = os.dup(2)
-    with tempfile.TemporaryFile() as sink:
-        os.dup2(sink.fileno(), 2)
-        try:
+    data = bytearray()
+    try:
+        with captured_stderr() as data:
             yield said
-        finally:
-            sys.stderr.flush()
-            os.dup2(saved, 2)
-            os.close(saved)
-            sink.seek(0)
-            data = sink.read()
-            os.write(2, data)
-            said.append(data.decode(errors="replace"))
+    finally:
+        os.write(2, data)
+        said.append(data.decode(errors="replace"))
 
 
 def _configure(capture: cv2.VideoCapture, backend: int) -> None:
-    if backend in (cv2.CAP_DSHOW, cv2.CAP_MSMF):
-        # Before the size, or many webcams drop to 10 frames a second.
-        capture.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter.fourcc("M", "J", "P", "G"))
-    capture.set(cv2.CAP_PROP_FRAME_WIDTH, config.FRAME_WIDTH)
-    capture.set(cv2.CAP_PROP_FRAME_HEIGHT, config.FRAME_HEIGHT)
-    capture.set(cv2.CAP_PROP_FPS, config.FRAME_RATE)
+    width = (cv2.CAP_PROP_FRAME_WIDTH, config.FRAME_WIDTH)
+    height = (cv2.CAP_PROP_FRAME_HEIGHT, config.FRAME_HEIGHT)
+    rate = (cv2.CAP_PROP_FPS, config.FRAME_RATE)
+    if backend == cv2.CAP_DSHOW:
+        # Without MJPG many webcams drop to 10 frames a second. It is asked for last, because
+        # OpenCV applies it to the size of that moment and then forgets it: a later change of
+        # size or rate picks another format. (Media Foundation refuses the request.)
+        mjpg = (cv2.CAP_PROP_FOURCC, cv2.VideoWriter.fourcc("M", "J", "P", "G"))
+        settings = (rate, width, height, mjpg)
+    else:
+        settings = (width, height, rate)
+    for prop, value in settings:
+        capture.set(prop, value)
 
 
 def open_camera(camera: Camera, platform: str = sys.platform) -> cv2.VideoCapture:
@@ -227,8 +243,20 @@ class LatestFrame:
 
 
 class Capture(Protocol):
-    def read(self) -> tuple[bool, np.ndarray | None]: ...
+    def grab(self) -> bool: ...
+    def retrieve(self) -> tuple[bool, np.ndarray | None]: ...
     def release(self) -> None: ...
+
+
+def _next_frame(capture: Capture) -> tuple[bool, np.ndarray | None]:
+    """The next frame, and whether there really is one.
+
+    Not read(): on DirectShow it reports success when no frame arrived, and returns a picture
+    that was never filled. retrieve() reports the failure.
+    """
+    if not capture.grab():
+        return False, None
+    return capture.retrieve()
 
 
 class FrameSource(Protocol):
@@ -267,7 +295,7 @@ class Stream:
         try:
             while not self._stop.is_set():
                 started = time.monotonic()
-                ok, frame = self._capture.read()
+                ok, frame = _next_frame(self._capture)
                 if ok and frame is not None:
                     self.failed_reads = 0
                     self.latest.put(fit_within(frame), time.monotonic())

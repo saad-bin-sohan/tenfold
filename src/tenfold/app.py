@@ -255,7 +255,7 @@ class App:
             hud.help_panel(image)
         if notices:  # they share the top of the picture, so one at a time
             if self._report is not None:
-                hud.report_prompt(image, self._typed, self._report.state.total)
+                hud.report_panel(image, self._typed, self._report.state.total)
             elif self._capture_at is not None:
                 hud.countdown(image, max(1, math.ceil(self._capture_at - now)))
             elif self._message:

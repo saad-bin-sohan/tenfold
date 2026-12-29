@@ -152,7 +152,7 @@ def help_panel(image: np.ndarray) -> None:
         y += px(30)
 
 
-def report_prompt(image: np.ndarray, typed: str, shown: int | None) -> None:
+def report_panel(image: np.ndarray, typed: str, shown: int | None) -> None:
     """Asks for the right total while the picture stands still."""
     px = draw.sizes(image)
     top, middle = _top_panel(image, 680, 192), image.shape[1] // 2

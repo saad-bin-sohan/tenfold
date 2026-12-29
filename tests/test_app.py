@@ -373,14 +373,14 @@ def saved_reports(tmp_path) -> list[dict]:
 
 
 def test_r_holds_the_picture_and_saves_the_typed_total(opener, monkeypatch, tmp_path):
-    prompts = record(monkeypatch, "report_prompt")
+    asked = record(monkeypatch, "report_panel")
     harness, detector = reporting(opener, tmp_path)
     harness.press("r")
     looked = len(detector.times)
     opener.sources[-1].push(harness.now)
     harness.step(0.5)
     assert len(detector.times) == looked  # new frames are ignored while typing
-    assert prompts[-1] == ("", 5)
+    assert asked[-1] == ("", 5)
     type_keys(harness, "7\b4\r")  # type 7, delete it, type 4, Enter
     [report] = saved_reports(tmp_path)
     assert (report["expected_total"], report["shown_total"]) == (4, 5)
@@ -397,14 +397,14 @@ def test_r_holds_the_picture_and_saves_the_typed_total(opener, monkeypatch, tmp_
 
 
 def test_typed_totals_stop_at_ten_and_need_a_digit(opener, monkeypatch, tmp_path):
-    prompts = record(monkeypatch, "report_prompt")
+    asked = record(monkeypatch, "report_panel")
     harness, _ = reporting(opener, tmp_path)
     type_keys(harness, "r\r")  # Enter with nothing typed
     harness.step()
-    assert prompts[-1] == ("", 5)
+    assert asked[-1] == ("", 5)
     type_keys(harness, "105")  # 105 is too many, so the 5 is ignored
     harness.step()
-    assert prompts[-1] == ("10", 5)
+    assert asked[-1] == ("10", 5)
     assert not saved_reports(tmp_path)
 
 
@@ -424,16 +424,16 @@ def test_other_keys_wait_while_typing_and_esc_cancels(opener, monkeypatch, tmp_p
 
 def test_r_again_takes_the_report_after_a_pause(opener, monkeypatch, tmp_path):
     counting_down = record(monkeypatch, "countdown")
-    prompts = record(monkeypatch, "report_prompt")
+    asked = record(monkeypatch, "report_panel")
     harness, detector = reporting(opener, tmp_path)
     type_keys(harness, "rr")
     started = harness.now
     looked = len(detector.times)
-    prompts.clear()
+    asked.clear()
     for _ in range(40):  # four seconds of live picture
         opener.sources[-1].push(harness.now)
         harness.step(0.1)
-        if prompts:
+        if asked:
             break
     assert len(detector.times) > looked + 20
     assert 2.5 < harness.now - started < 3.5
@@ -443,24 +443,24 @@ def test_r_again_takes_the_report_after_a_pause(opener, monkeypatch, tmp_path):
 
 
 def test_esc_stops_the_countdown(opener, monkeypatch, tmp_path):
-    prompts = record(monkeypatch, "report_prompt")
+    asked = record(monkeypatch, "report_panel")
     harness, _ = reporting(opener, tmp_path)
     type_keys(harness, "rr\x1b")
-    prompts.clear()
+    asked.clear()
     opener.sources[-1].push(harness.now)
     harness.step(4.0)
-    assert not prompts
+    assert not asked
 
 
 def test_no_report_without_a_hand(opener, monkeypatch, tmp_path):
     messages = record(monkeypatch, "message")
-    prompts = record(monkeypatch, "report_prompt")
+    asked = record(monkeypatch, "report_panel")
     harness = Harness(opener, report_folder=tmp_path / "reports")
     harness.live()
     harness.press("r")
     harness.step()
     assert messages[-1] == ("No hand to report",)
-    assert not prompts
+    assert not asked
 
 
 def test_settings_are_saved_as_they_change(opener, tmp_path):
@@ -606,22 +606,22 @@ def test_a_screens_own_keys_wait_for_a_picture(opener, screen):
 
 
 def test_r_does_nothing_outside_count_mode(opener, monkeypatch, tmp_path):
-    prompts = record(monkeypatch, "report_prompt")
+    asked = record(monkeypatch, "report_panel")
     harness = Harness(opener, detector=FakeDetector(), start=Screen.MENU, report_folder=tmp_path)
     harness.hold()
     harness.press("r")
     harness.step()
-    assert not prompts
+    assert not asked
 
 
 def test_leaving_count_mode_drops_a_report_that_is_counting_down(opener, monkeypatch, tmp_path):
-    prompts = record(monkeypatch, "report_prompt")
+    asked = record(monkeypatch, "report_panel")
     harness, _ = reporting(opener, tmp_path)
     type_keys(harness, "rr")  # ask, then take it again after a countdown
-    prompts.clear()
+    asked.clear()
     harness.press("m")
     harness.step(5.0)
-    assert not prompts
+    assert not asked
 
 
 def test_nothing_is_chosen_behind_the_key_list(opener, screen):

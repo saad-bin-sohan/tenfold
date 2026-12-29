@@ -9,7 +9,6 @@ from tenfold.detector import HandObservation
 from tenfold.tracking import HandState, Tracker
 
 WIDTH = 1280
-FRAME = 1 / 30
 FOUR = (2.0, 2.0, 2.0, 2.0)  # how far each tip reaches past its joint: index to pinky
 THREE = (2.0, 2.0, 2.0, 0.8)
 

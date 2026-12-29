@@ -108,6 +108,6 @@ def test_overlays_fit_any_picture(size):
     image = np.zeros((*size, 3), np.uint8)
     hud.count_screen(image, left_hand((True, True, True, True, True)), mirrored=True, fps=30)
     hud.help_panel(image)
-    hud.report_prompt(image, "10", 9)
+    hud.report_panel(image, "10", 9)
     hud.countdown(image, 3)
     assert image.any()
