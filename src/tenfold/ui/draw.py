@@ -1,4 +1,6 @@
-"""Text and translucent panels."""
+"""Text, translucent panels, rings and outlines."""
+
+from collections.abc import Callable
 
 import cv2
 import numpy as np
@@ -6,6 +8,18 @@ import numpy as np
 from tenfold.ui import theme
 
 _NO_LIMIT = (1 << 15, 1 << 15)  # measuring needs an image size; this one never wraps
+
+
+def sizes(image: np.ndarray) -> Callable[[float], int]:
+    """A function that turns a size on a 720-pixel-tall picture into one on this picture."""
+    scale = image.shape[0] / 720
+    return lambda pixels: round(pixels * scale)
+
+
+def fitted(string: str, size: int, width: int, weight: int = theme.REGULAR) -> int:
+    """`size`, made smaller if the string would be wider than `width`."""
+    wide = text_width(string, size, weight)
+    return size if wide <= width else size * width // wide
 
 
 def text_width(string: str, size: int, weight: int = theme.REGULAR) -> int:
@@ -59,3 +73,44 @@ def panel(image: np.ndarray, x: int, y: int, width: int, height: int, *, radius:
     region = image[top:bottom, left:right]
     blended = region * (1 - weight) + np.array(theme.PANEL, np.float32) * weight
     region[:] = (blended + 0.5).astype(np.uint8)
+
+
+def ring(
+    image: np.ndarray, center: tuple[int, int], radius: int, progress: float, thickness: int
+) -> None:
+    """A circular track that fills clockwise from the top as `progress` goes from 0 to 1."""
+    cv2.circle(image, center, radius, theme.TRACK, thickness, cv2.LINE_AA)
+    if progress > 0:
+        axes, sweep = (radius, radius), 360 * min(progress, 1.0)
+        cv2.ellipse(image, center, axes, -90, 0, sweep, theme.ACCENT, thickness, cv2.LINE_AA)
+
+
+def outline(
+    image: np.ndarray,
+    x: int,
+    y: int,
+    width: int,
+    height: int,
+    *,
+    radius: int,
+    color: tuple[int, int, int],
+    thickness: int,
+) -> None:
+    """The edge of a rounded rectangle."""
+    right, bottom, r = x + width - 1, y + height - 1, radius
+    sides = (
+        ((x + r, y), (right - r, y)),
+        ((x + r, bottom), (right - r, bottom)),
+        ((x, y + r), (x, bottom - r)),
+        ((right, y + r), (right, bottom - r)),
+    )
+    for start, end in sides:
+        cv2.line(image, start, end, color, thickness, cv2.LINE_AA)
+    corners = (
+        ((x + r, y + r), 180),
+        ((right - r, y + r), 270),
+        ((right - r, bottom - r), 0),
+        ((x + r, bottom - r), 90),
+    )
+    for center, turn in corners:
+        cv2.ellipse(image, center, (r, r), turn, 0, 90, color, thickness, cv2.LINE_AA)

@@ -16,3 +16,4 @@ MUTED = (160, 152, 146)
 BONE = (198, 194, 190)  # hand skeleton lines
 DIM = (120, 112, 106)  # folded fingers
 SHADOW = (24, 22, 20)
+TRACK = (74, 68, 64)  # the empty part of a ring or bar

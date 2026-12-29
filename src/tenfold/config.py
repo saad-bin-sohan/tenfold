@@ -66,3 +66,17 @@ SMOOTHING_LEVELS = {"off": 0.0, "light": 0.1, "balanced": 0.2, "strong": 0.4}  #
 DEFAULT_SMOOTHING = "balanced"
 STABLE_PERCENT = 70  # share of those readings that must agree before a finger flips
 MIN_READINGS = 2  # compared even when they are further apart than the level says
+
+# Choosing with fingers
+MENU_DWELL_S = 1.2
+RESULT_DWELL_S = 1.5
+GAP_S = 0.5  # updates further apart mean nobody was watching: holds restart and clocks wait
+
+# Show me
+ROUNDS = 10
+ROUND_LIMIT_S = 8.0
+MATCH_HOLD_S = 0.8
+HIT_POINTS = 100
+SPEED_POINTS = 100  # on top for an instant answer, shrinking to none at the time limit
+GET_READY_S = 1.5  # time to lower the hand that chose the game
+ROUND_RESULT_S = 1.0  # a round's points stay up this long before the next number

@@ -93,7 +93,7 @@ def test_each_card_stays_on_its_hands_side_of_the_picture(monkeypatch, mirrored)
 
     assert in_card("3", left)  # the count is in the left hand's card
     assert in_card("—", right)  # and the absent hand has a dash, not 0
-    assert {"H help", "S skeleton", "P photo", "F full screen", "Q quit", "30 FPS"} <= set(strings)
+    assert {"M menu", "S skeleton", "P photo", "F full screen", "Q quit", "30 FPS"} <= set(strings)
 
 
 def test_dots_are_filled_for_raised_fingers_only():

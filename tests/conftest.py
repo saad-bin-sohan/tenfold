@@ -4,6 +4,9 @@ import numpy as np
 import pytest
 
 from tenfold.camera import Camera, CameraError, LatestFrame
+from tenfold.detector import HandObservation
+from tenfold.tracking import HandState, TrackedHand
+from tenfold.ui import draw
 
 
 class FakeSource:
@@ -56,3 +59,36 @@ def home(tmp_path, monkeypatch) -> Path:
 @pytest.fixture
 def opener() -> FakeOpener:
     return FakeOpener()
+
+
+def _hands(total: int | None) -> HandState:
+    """Hands that hold up `total` fingers. Only the counts mean anything."""
+    if total is None:
+        return HandState()
+    nothing = HandObservation("Left", 1.0, np.zeros((21, 2)), np.zeros((21, 3)))
+    counts = [5, total - 5] if total > 5 else [total]
+    return HandState(
+        tuple(
+            TrackedHand(i, ("Left", "Right")[i], nothing, (n > 0, n > 1, n > 2, n > 3, n > 4))
+            for i, n in enumerate(counts)
+        )
+    )
+
+
+@pytest.fixture
+def showing():
+    return _hands
+
+
+@pytest.fixture
+def screen(monkeypatch) -> list[str]:
+    """Every string drawn, in order: what a player could read."""
+    strings: list[str] = []
+    real_text = draw.text
+
+    def note(image, string, *args, **style):
+        strings.append(string)
+        real_text(image, string, *args, **style)
+
+    monkeypatch.setattr(draw, "text", note)
+    return strings

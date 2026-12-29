@@ -3,6 +3,7 @@
 import contextlib
 import logging
 import math
+import random
 import sys
 import time
 from collections.abc import Callable, Sequence
@@ -27,6 +28,11 @@ from tenfold.camera import (
     permission_help,
 )
 from tenfold.detector import Detector, HandDetector, ModelError
+from tenfold.modes import menu, show_me
+from tenfold.modes.base import Mode, ModeRequest, Screen
+from tenfold.modes.count import Count
+from tenfold.modes.menu import Menu
+from tenfold.modes.show_me import ShowMe
 from tenfold.storage import Settings
 from tenfold.tracking import HandState, TrackedHand, Tracker
 from tenfold.ui import hud, skeleton, theme
@@ -112,6 +118,8 @@ class App:
         mirror: bool = True,
         debug: bool = False,
         clock: Callable[[], float] = time.monotonic,
+        start: Screen = Screen.MENU,
+        rng: random.Random | None = None,  # picks the games' numbers
     ) -> None:
         self.camera = camera
         self.window = window
@@ -140,6 +148,10 @@ class App:
         self._report: reports.Snapshot | None = None  # set while its total is typed
         self._typed = ""
         self._capture_at: float | None = None  # when a delayed report is due
+        self._rng = rng or random.Random()
+        first = self._build(start)
+        assert first is not None
+        self._screen, self._mode = start, first
 
     def run(self) -> None:
         self.camera.start(self._clock())
@@ -203,14 +215,21 @@ class App:
             self.help = not self.help
         elif pressed == "p":
             self._save_photo(now)
-        elif pressed == "r" and self._capture_at is None:
+        elif pressed == "r" and self._screen is Screen.COUNT and self._capture_at is None:
             self._capture(now)
-        elif key == ESC:
-            if self._capture_at is not None:
-                self._capture_at = None
-                self._say("Report cancelled", now)
-            else:
-                self.help = False
+        elif key == ESC and self._capture_at is not None:
+            self._capture_at = None
+            self._say("Report cancelled", now)
+        elif key == ESC and self.help:
+            self.help = False
+        elif key == ESC or pressed == "m":
+            self.help = False
+            if self._screen is not Screen.MENU:
+                self._open(ModeRequest(Screen.MENU), now)
+        elif self._frame is not None:  # a screen's own keys act only while it can be seen
+            request = self._mode.key(pressed, now)
+            if request is not None:
+                self._open(request, now)
         return True
 
     def compose(self, frame: np.ndarray | None, now: float, *, notices: bool = True) -> np.ndarray:
@@ -231,8 +250,7 @@ class App:
                     raised=hand.raised,
                     mirrored=self.mirror,
                 )
-            fps = self._fps.value(now)
-            hud.count_screen(image, self._state, mirrored=self.mirror, fps=fps)
+            self._mode.draw(image, self._state, now)
         if self.help:
             hud.help_panel(image)
         if notices:  # they share the top of the picture, so one at a time
@@ -243,8 +261,10 @@ class App:
             elif self._message:
                 hud.message(image, self._message)
         if self.debug:
-            below_cards = 16 if frame is None else 204
-            hud.debug_panel(image, self._debug_lines(frame, now), top=below_cards)
+            # Below whatever the screen has in its top-left corner.
+            corners = {Screen.COUNT: 204, Screen.SHOW_ME: 136}
+            top = 16 if frame is None else corners.get(self._screen, 16)
+            hud.debug_panel(image, self._debug_lines(frame, now), top=top)
         return image
 
     def _debug_lines(self, frame: np.ndarray | None, now: float) -> list[str]:
@@ -266,6 +286,33 @@ class App:
     def _say(self, message: str, now: float) -> None:
         self._message, self._message_until = message, now + config.MESSAGE_S
         self._drawn_at = -math.inf
+
+    def _build(self, screen: Screen) -> Mode | None:
+        """The mode behind a screen, or None for a game that is still to come."""
+        match screen:
+            case Screen.MENU:
+                tip = menu.MAC_TIP if sys.platform == "darwin" else ""
+                return Menu(self._state.total, tip=tip)
+            case Screen.COUNT:
+                return Count(mirrored=lambda: self.mirror, fps=self._fps.value)
+            case Screen.SHOW_ME:
+                best = self.settings.best_scores.get(show_me.SCORE_KEY, 0)
+                return ShowMe(rng=self._rng, best=best, save_best=self._save_best)
+        return None
+
+    def _open(self, request: ModeRequest, now: float) -> None:
+        mode = self._build(request.mode)
+        if mode is None:
+            self._say(f"{menu.CARDS[request.mode][0]} is coming soon", now)
+            return
+        self._screen, self._mode = request.mode, mode
+        self._capture_at = None
+        self.help = False
+        self._drawn_at = -math.inf
+
+    def _save_best(self, score: int) -> None:
+        self.settings.best_scores[show_me.SCORE_KEY] = score
+        self._save_settings()
 
     def _save_settings(self) -> None:
         if self._settings_file is not None:
@@ -357,6 +404,11 @@ class App:
             self._tracker.reset()
             self._state = HandState()
         self._frame, self._drawn_at = frame, now
+        # A screen runs only while it can be seen: with a live picture and nothing over it.
+        if frame is not None and self._report is None and not self.help:
+            request = self._mode.update(self._state, now)
+            if request is not None:
+                self._open(request, now)
         if self._capture_at is not None and now >= self._capture_at:
             self._capture(now)
         self.window.show(self.compose(frame, now))

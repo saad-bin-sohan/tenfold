@@ -1,6 +1,8 @@
 import itertools
 import json
+import random
 import sys
+from pathlib import Path
 
 import cv2
 import numpy as np
@@ -10,6 +12,7 @@ from tenfold import macos, reports, storage
 from tenfold.app import App, Window, screen_text
 from tenfold.camera import Camera, CameraController, CameraError, Status
 from tenfold.detector import HandObservation
+from tenfold.modes.base import Screen
 from tenfold.ui import hud, theme
 
 
@@ -64,6 +67,7 @@ class Harness:
         self.opener = opener
         self.window = FakeWindow()
         self.camera = CameraController(lambda: found, opener)
+        options.setdefault("start", Screen.COUNT)  # most tests are about counting
         self.app = App(self.camera, self.window, clock=lambda: self.now, **options)
         self.camera.start(self.now)
 
@@ -484,3 +488,167 @@ def test_a_video_is_not_remembered_as_the_camera(opener, tmp_path):
     harness.live()
     assert opener.opened == ["a.mp4", "b.mp4"]
     assert not file.exists()
+
+
+GOLDEN = Path(__file__).parent / "fixtures" / "golden_hands.json"
+
+
+class Poses:
+    """Finds hands holding up `total` fingers, made from real landmarks."""
+
+    def __init__(self) -> None:
+        cases = json.loads(GOLDEN.read_text("utf-8"))["cases"]
+        self.by_count = {sum(case["expected_fingers"]): case for case in cases}
+        self.total: int | None = None
+
+    def detect(self, frame_bgr, timestamp_ms):
+        if self.total is None:
+            return []
+        counts = [self.total] if self.total <= 5 else [5, self.total - 5]
+        # The camera faces the user, so their left hand is on the picture's right.
+        places = (("Left", 900), ("Right", 300))
+        return [self._hand(count, *place) for count, place in zip(counts, places, strict=False)]
+
+    def _hand(self, count: int, side: str, wrist_x: int) -> HandObservation:
+        case = self.by_count[count]
+        points = np.array(case["image_px"], float)
+        points += np.array((wrist_x, 500.0)) - points[0]
+        return HandObservation(side, 0.9, points, np.array(case["world_m"], float))
+
+    def close(self):
+        pass
+
+
+def play(harness: Harness, seconds: float) -> None:
+    """Let the app run with a new picture ten times a second."""
+    for _ in range(round(seconds * 10)):
+        harness.opener.sources[-1].push(harness.now)
+        harness.step(0.1)
+
+
+def look(harness: Harness, screen: list[str]) -> set[str]:
+    """What is written on screen now."""
+    screen.clear()
+    harness.step(0.3)
+    return set(screen)
+
+
+def test_the_app_opens_on_the_menu(opener, screen):
+    harness = Harness(opener)
+    harness.app = App(harness.camera, harness.window, clock=lambda: harness.now)
+    harness.live()
+    assert {"Tenfold", "Count", "Show me", "Math", "Rock Paper Scissors"} <= look(harness, screen)
+
+
+def test_keys_move_between_the_screens(opener, screen):
+    harness = Harness(opener, start=Screen.MENU)
+    harness.live()
+
+    def after(key: str) -> set[str]:
+        harness.press(key)
+        return look(harness, screen)
+
+    assert {"TOTAL", "LEFT", "RIGHT", "M menu"} <= after("1")
+    assert "Tenfold" in after("m")
+    assert "Get ready" in after("2")
+    assert "Tenfold" in after(chr(27))
+    assert {"Tenfold", "Math is coming soon"} <= after("3")
+    assert {"Tenfold", "Rock Paper Scissors is coming soon"} <= after("4")
+
+
+def test_esc_closes_the_key_list_before_it_leaves_the_screen(opener, screen):
+    harness = Harness(opener)  # Count mode
+    harness.live()
+    harness.press("h")
+    harness.press(chr(27))
+    assert "TOTAL" in look(harness, screen)
+    harness.press(chr(27))
+    assert "Tenfold" in look(harness, screen)
+
+
+def test_a_screens_own_keys_wait_for_a_picture(opener, screen):
+    harness = Harness(opener, start=Screen.MENU)
+    harness.press("2")  # the camera is still opening
+    harness.live()
+    assert "Tenfold" in look(harness, screen)
+
+
+def test_r_does_nothing_outside_count_mode(opener, monkeypatch, tmp_path):
+    prompts = record(monkeypatch, "report_prompt")
+    harness = Harness(opener, detector=FakeDetector(), start=Screen.MENU, report_folder=tmp_path)
+    harness.hold()
+    harness.press("r")
+    harness.step()
+    assert not prompts
+
+
+def test_leaving_count_mode_drops_a_report_that_is_counting_down(opener, monkeypatch, tmp_path):
+    prompts = record(monkeypatch, "report_prompt")
+    harness, _ = reporting(opener, tmp_path)
+    type_keys(harness, "rr")  # ask, then take it again after a countdown
+    prompts.clear()
+    harness.press("m")
+    harness.step(5.0)
+    assert not prompts
+
+
+def test_a_game_still_to_come_is_announced_once(opener, monkeypatch):
+    messages = record(monkeypatch, "message")
+    player = Poses()
+    harness = Harness(opener, detector=player, start=Screen.MENU)
+    harness.live()
+    player.total = 3
+    play(harness, 5.0)
+    assert ("Math is coming soon",) in messages
+    messages.clear()
+    play(harness, 1.0)
+    assert not messages  # still holding 3, and it has not chosen again
+
+
+def test_nothing_is_chosen_behind_the_key_list(opener, screen):
+    player = Poses()
+    harness = Harness(opener, detector=player, start=Screen.MENU)
+    harness.live()
+    player.total = 2
+    harness.press("h")
+    play(harness, 4.0)
+    assert "Get ready" not in screen
+    harness.press("h")
+    play(harness, 2.0)
+    assert "Get ready" in screen
+
+
+def test_a_whole_game_through_the_app_and_the_best_score_is_kept(opener, screen, tmp_path):
+    player = Poses()
+    file = tmp_path / "settings.json"
+    harness = Harness(
+        opener, detector=player, start=Screen.MENU, settings_file=file, rng=random.Random(7)
+    )
+    harness.live()
+
+    def hold_up(total: int | None, until: str) -> str:
+        """Hold up `total` until something on screen starts with `until`, and return it."""
+        player.total = total
+        for _ in range(150):
+            screen.clear()
+            play(harness, 0.1)
+            for string in screen:
+                if string.startswith(until):
+                    return string
+        pytest.fail(f"never saw {until!r}")
+
+    hold_up(2, "Get ready")  # two fingers choose "Show me" on the menu
+    for number in range(1, 11):
+        asked = hold_up(None, "Show me ")
+        assert f"ROUND {number} / 10" in screen
+        hold_up(int(asked.removeprefix("Show me ")), "+")
+    hold_up(None, "FINAL SCORE")
+    assert "10 / 10" in screen
+    hold_up(2, "Tenfold")  # and two fingers go back to the menu
+    best = storage.load_settings(file).best_scores["show_me"]
+    assert best > 1500
+
+    restarted = Harness(opener, start=Screen.MENU, settings=storage.load_settings(file))
+    restarted.live()
+    restarted.press("2")
+    assert str(best) in look(restarted, screen)
