@@ -26,8 +26,13 @@ The app opens on a menu. Hold up 1 to 4 fingers until the ring fills, or press t
    large at the bottom.
 2. **Show me**: ten rounds. Hold up the number asked for and keep it there until the ring closes.
    You have 8 seconds, and a faster answer scores more. Your best score is kept.
+3. **Math**: choose Easy (hold up 1) or Hard (2), then answer ten questions by holding up the result
+   until the ring closes. For 0, show a closed fist. A wrong total costs nothing but time, and if
+   time runs out you are shown the answer. Each level keeps its own best score.
+   - Easy: two numbers from 0 to 5, added or taken away, 10 seconds.
+   - Hard: three numbers from 0 to 10, 15 seconds. The answer is never more than 10.
 
-Math and Rock Paper Scissors are still to come.
+Rock Paper Scissors is still to come.
 
 After a choice, the same fingers choose nothing more until you change them or lower your hands. At
 the end of a game, hold up 1 to play again or 2 for the menu.
@@ -38,7 +43,7 @@ the end of a game, hold up 1 to play again or 2 for the menu.
 |---|---|
 | `Q` or close the window | Quit |
 | `M` or `Esc` | Back to the menu |
-| `1`–`4` | Choose a mode on the menu, or an option at the end of a game |
+| `1`–`4` | Choose a mode on the menu, a level in Math, or an option at the end of a game |
 | `Space` | Start a game at once, or play again |
 | `H` | Show or hide the list of keys; a game waits meanwhile |
 | `P` | Save a photo to `Pictures/Tenfold` in your home folder |

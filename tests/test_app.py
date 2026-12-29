@@ -2,6 +2,7 @@ import itertools
 import json
 import random
 import sys
+from functools import partial
 from pathlib import Path
 
 import cv2
@@ -13,6 +14,7 @@ from tenfold.app import App, Window, screen_text
 from tenfold.camera import Camera, CameraController, CameraError, Status
 from tenfold.detector import HandObservation
 from tenfold.modes.base import Screen
+from tenfold.modes.math_quiz import EASY, next_question
 from tenfold.ui import hud, theme
 
 
@@ -533,6 +535,26 @@ def look(harness: Harness, screen: list[str]) -> set[str]:
     return set(screen)
 
 
+def hold_up(
+    harness: Harness,
+    player: Poses,
+    screen: list[str],
+    total: int | None,
+    until: str,
+    *,
+    ending: bool = False,
+) -> str:
+    """Hold up `total` until something on screen starts (or ends) with `until`, and return it."""
+    player.total = total
+    for _ in range(150):
+        screen.clear()
+        play(harness, 0.1)
+        for string in screen:
+            if string.endswith(until) if ending else string.startswith(until):
+                return string
+    pytest.fail(f"never saw {until!r}")
+
+
 def test_the_app_opens_on_the_menu(opener, screen):
     harness = Harness(opener)
     harness.app = App(harness.camera, harness.window, clock=lambda: harness.now)
@@ -552,7 +574,9 @@ def test_keys_move_between_the_screens(opener, screen):
     assert "Tenfold" in after("m")
     assert "Get ready" in after("2")
     assert "Tenfold" in after(chr(27))
-    assert {"Tenfold", "Math is coming soon"} <= after("3")
+    assert {"Math", "Easy", "Hard"} <= after("3")
+    assert "Get ready" in after("1")
+    assert "Tenfold" in after("m")
     assert {"Tenfold", "Rock Paper Scissors is coming soon"} <= after("4")
 
 
@@ -597,12 +621,12 @@ def test_a_game_still_to_come_is_announced_once(opener, monkeypatch):
     player = Poses()
     harness = Harness(opener, detector=player, start=Screen.MENU)
     harness.live()
-    player.total = 3
+    player.total = 4
     play(harness, 5.0)
-    assert ("Math is coming soon",) in messages
+    assert ("Rock Paper Scissors is coming soon",) in messages
     messages.clear()
     play(harness, 1.0)
-    assert not messages  # still holding 3, and it has not chosen again
+    assert not messages  # still holding 4, and it has not chosen again
 
 
 def test_nothing_is_chosen_behind_the_key_list(opener, screen):
@@ -625,26 +649,16 @@ def test_a_whole_game_through_the_app_and_the_best_score_is_kept(opener, screen,
         opener, detector=player, start=Screen.MENU, settings_file=file, rng=random.Random(7)
     )
     harness.live()
+    held = partial(hold_up, harness, player, screen)
 
-    def hold_up(total: int | None, until: str) -> str:
-        """Hold up `total` until something on screen starts with `until`, and return it."""
-        player.total = total
-        for _ in range(150):
-            screen.clear()
-            play(harness, 0.1)
-            for string in screen:
-                if string.startswith(until):
-                    return string
-        pytest.fail(f"never saw {until!r}")
-
-    hold_up(2, "Get ready")  # two fingers choose "Show me" on the menu
+    held(2, "Get ready")  # two fingers choose "Show me" on the menu
     for number in range(1, 11):
-        asked = hold_up(None, "Show me ")
+        asked = held(None, "Show me ")
         assert f"ROUND {number} / 10" in screen
-        hold_up(int(asked.removeprefix("Show me ")), "+")
-    hold_up(None, "FINAL SCORE")
+        held(int(asked.removeprefix("Show me ")), "+")
+    held(None, "FINAL SCORE")
     assert "10 / 10" in screen
-    hold_up(2, "Tenfold")  # and two fingers go back to the menu
+    held(2, "Tenfold")  # and two fingers go back to the menu
     best = storage.load_settings(file).best_scores["show_me"]
     assert best > 1500
 
@@ -652,3 +666,61 @@ def test_a_whole_game_through_the_app_and_the_best_score_is_kept(opener, screen,
     restarted.live()
     restarted.press("2")
     assert str(best) in look(restarted, screen)
+
+
+def solve(sum_shown: str) -> int:
+    """The answer to a sum as the screen writes it, like "4 + 3 = ?"."""
+    first, *rest = sum_shown.removesuffix(" = ?").split()
+    result = int(first)
+    for sign, number in zip(rest[::2], rest[1::2], strict=True):
+        result += int(number) if sign == "+" else -int(number)
+    return result
+
+
+def easy_answers(seed: int) -> list[int]:
+    """The answers an Easy game asks for, when the hands are down between questions."""
+    rng = random.Random(seed)
+    answers: list[int] = []
+    for _ in range(10):
+        last = answers[-1] if answers else None
+        answers.append(next_question(rng, EASY, (last, None)).answer)
+    return answers
+
+
+def test_a_whole_math_game_through_the_app_with_a_fist_for_zero(opener, screen, tmp_path):
+    seed = next(seed for seed in range(100) if 0 in easy_answers(seed))
+    player = Poses()
+    file = tmp_path / "settings.json"
+    harness = Harness(
+        opener, detector=player, start=Screen.MENU, settings_file=file, rng=random.Random(seed)
+    )
+    harness.live()
+    held = partial(hold_up, harness, player, screen)
+
+    held(3, "Three numbers")  # three fingers choose Math on the menu, which asks for a level
+    held(1, "Get ready")  # and one finger chooses Easy
+    answers = []
+    for number in range(1, 11):
+        sum_shown = held(None, " = ?", ending=True)
+        assert f"QUESTION {number} / 10" in screen
+        answers.append(solve(sum_shown))
+        held(answers[-1], "+")
+    assert answers == easy_answers(seed)
+    assert 0 in answers
+    held(None, "FINAL SCORE")
+    assert {"10 / 10", "New best!"} <= set(screen)
+    held(1, "Get ready")  # one finger plays the same level again
+    assert "EASY BEST" in screen
+
+    saved = storage.load_settings(file)
+    assert list(saved.best_scores) == ["math_easy"]
+    assert saved.best_scores["math_easy"] > 1500
+    restarted = Harness(opener, start=Screen.MENU, settings=saved)
+    restarted.live()
+    restarted.press("3")
+    restarted.press("1")
+    assert {"EASY BEST", str(saved.best_scores["math_easy"])} <= look(restarted, screen)
+    restarted.press("m")
+    restarted.press("3")
+    restarted.press("2")
+    assert {"HARD BEST", "0"} <= look(restarted, screen)  # each level has its own

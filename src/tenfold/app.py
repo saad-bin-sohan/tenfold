@@ -31,6 +31,7 @@ from tenfold.detector import Detector, HandDetector, ModelError
 from tenfold.modes import menu, show_me
 from tenfold.modes.base import Mode, ModeRequest, Screen
 from tenfold.modes.count import Count
+from tenfold.modes.math_quiz import MathLevels, MathQuiz
 from tenfold.modes.menu import Menu
 from tenfold.modes.show_me import ShowMe
 from tenfold.storage import Settings
@@ -149,7 +150,7 @@ class App:
         self._typed = ""
         self._capture_at: float | None = None  # when a delayed report is due
         self._rng = rng or random.Random()
-        first = self._build(start)
+        first = self._build(ModeRequest(start))
         assert first is not None
         self._screen, self._mode = start, first
 
@@ -262,7 +263,7 @@ class App:
                 hud.message(image, self._message)
         if self.debug:
             # Below whatever the screen has in its top-left corner.
-            corners = {Screen.COUNT: 204, Screen.SHOW_ME: 136}
+            corners = {Screen.COUNT: 204, Screen.SHOW_ME: 136, Screen.MATH: 136}
             top = 16 if frame is None else corners.get(self._screen, 16)
             hud.debug_panel(image, self._debug_lines(frame, now), top=top)
         return image
@@ -287,21 +288,30 @@ class App:
         self._message, self._message_until = message, now + config.MESSAGE_S
         self._drawn_at = -math.inf
 
-    def _build(self, screen: Screen) -> Mode | None:
-        """The mode behind a screen, or None for a game that is still to come."""
-        match screen:
+    def _build(self, request: ModeRequest) -> Mode | None:
+        """The mode a request asks for, or None for a game that is still to come."""
+        match request.mode:
             case Screen.MENU:
                 tip = menu.MAC_TIP if sys.platform == "darwin" else ""
                 return Menu(self._state.total, tip=tip)
             case Screen.COUNT:
                 return Count(mirrored=lambda: self.mirror, fps=self._fps.value)
             case Screen.SHOW_ME:
-                best = self.settings.best_scores.get(show_me.SCORE_KEY, 0)
-                return ShowMe(rng=self._rng, best=best, save_best=self._save_best)
+                key = show_me.SCORE_KEY
+                best = self.settings.best_scores.get(key, 0)
+                return ShowMe(rng=self._rng, best=best, save_best=partial(self._save_best, key))
+            case Screen.MATH:
+                level = request.options.get("level")
+                if level is None:  # from the menu: ask which level first
+                    return MathLevels(self._state.total)
+                key = level.score_key
+                best = self.settings.best_scores.get(key, 0)
+                save = partial(self._save_best, key)
+                return MathQuiz(level, rng=self._rng, best=best, save_best=save)
         return None
 
     def _open(self, request: ModeRequest, now: float) -> None:
-        mode = self._build(request.mode)
+        mode = self._build(request)
         if mode is None:
             self._say(f"{menu.CARDS[request.mode][0]} is coming soon", now)
             return
@@ -310,8 +320,8 @@ class App:
         self.help = False
         self._drawn_at = -math.inf
 
-    def _save_best(self, score: int) -> None:
-        self.settings.best_scores[show_me.SCORE_KEY] = score
+    def _save_best(self, game: str, score: int) -> None:
+        self.settings.best_scores[game] = score
         self._save_settings()
 
     def _save_settings(self) -> None:

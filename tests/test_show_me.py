@@ -7,7 +7,8 @@ import pytest
 
 from tenfold import config
 from tenfold.modes.base import ModeRequest, Screen
-from tenfold.modes.show_me import Phase, ShowMe
+from tenfold.modes.show_me import ShowMe
+from tenfold.modes.timed import Phase
 
 
 class Table:

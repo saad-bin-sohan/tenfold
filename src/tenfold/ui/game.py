@@ -63,8 +63,12 @@ def menu(
     held: int | None,
     progress: float,
     tip: str,
+    *,
+    title: str = "Tenfold",
+    ask: str = "Hold up fingers to choose, or press 1-4",
+    hints: Sequence[str] = ("Q quit",),
 ) -> None:
-    """The title and a card for each mode. `held` is the number being held up, if it is one."""
+    """A title and numbered cards. `held` is the number being held up, if it is one."""
     dim(image, MENU_SHADE)
     scale = min(image.shape[0] / 720, image.shape[1] / 1280)  # a narrow picture shrinks it all
 
@@ -72,12 +76,11 @@ def menu(
         return round(pixels * scale)
 
     middle, down = image.shape[1] // 2, (image.shape[0] - px(720)) // 2
-    draw.text(image, "Tenfold", middle, down + px(190), px(74), weight=theme.BOLD, center=True)
-    ask = "Hold up fingers to choose, or press 1-4"
+    draw.text(image, title, middle, down + px(190), px(74), weight=theme.BOLD, center=True)
     draw.text(image, ask, middle, down + px(241), px(24), color=theme.MUTED, center=True)
     width, gap = px(271), px(24)
     left = middle - (len(cards) * (width + gap) - gap) // 2
-    for number, (title, subtitle) in enumerate(cards, start=1):
+    for number, (name, subtitle) in enumerate(cards, start=1):
         choice_card(
             image,
             left,
@@ -85,7 +88,7 @@ def menu(
             width,
             px(251),
             number=number,
-            title=title,
+            title=name,
             subtitle=subtitle,
             subtitle_size=px(18),
             progress=progress if number == held else None,
@@ -93,7 +96,7 @@ def menu(
         left += width + gap
     if tip:
         draw.text(image, tip, middle, down + px(612), px(18), color=theme.MUTED, center=True)
-    hud.key_hints(image, ("Q quit",))
+    hud.key_hints(image, hints)
 
 
 def score_card(image: np.ndarray, label: str, value: int, *, at_left: bool) -> None:
@@ -123,7 +126,8 @@ def target_card(
     draw.text(image, heading, middle, y, px(20), color=muted, weight=bold, center=True)
     color = theme.ACCENT if good else theme.TEXT
     y = top + px(113)
-    draw.text(image, words, middle, y, px(68), color=color, weight=bold, center=True)
+    size = draw.fitted(words, px(68), width - px(48), bold)  # a long sum is written smaller
+    draw.text(image, words, middle, y, size, color=color, weight=bold, center=True)
     if bar is None:
         return
     start, end, y = left + px(40), left + width - px(40), top + px(152)
@@ -133,13 +137,18 @@ def target_card(
         cv2.line(image, (start, y), (reach, y), theme.ACCENT, px(12), cv2.LINE_AA)
 
 
-def hold_ring(image: np.ndarray, progress: float) -> None:
-    """Beside the total: fills while the right number is being held."""
+def hold_ring(
+    image: np.ndarray,
+    progress: float,
+    words: str = "hold it...",
+    color: tuple[int, int, int] = theme.ACCENT,
+) -> None:
+    """Beside the total: fills while a number is being held, with a word underneath."""
     px = draw.sizes(image)
     center = (image.shape[1] // 2 + px(169), image.shape[0] - px(125))
     draw.ring(image, center, px(36), progress, px(8))
     x, y = center[0], center[1] + px(59)
-    draw.text(image, "hold it...", x, y, px(19), color=theme.ACCENT, weight=theme.BOLD, center=True)
+    draw.text(image, words, x, y, px(19), color=color, weight=theme.BOLD, center=True)
 
 
 def results(

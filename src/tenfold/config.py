@@ -72,11 +72,20 @@ MENU_DWELL_S = 1.2
 RESULT_DWELL_S = 1.5
 GAP_S = 0.5  # updates further apart mean nobody was watching: holds restart and clocks wait
 
-# Show me
+# Both games
 ROUNDS = 10
-ROUND_LIMIT_S = 8.0
-MATCH_HOLD_S = 0.8
 HIT_POINTS = 100
 SPEED_POINTS = 100  # on top for an instant answer, shrinking to none at the time limit
 GET_READY_S = 1.5  # time to lower the hand that chose the game
-ROUND_RESULT_S = 1.0  # a round's points stay up this long before the next number
+ROUND_RESULT_S = 1.0  # a round's points stay up this long before the next one
+
+# Show me
+ROUND_LIMIT_S = 8.0
+MATCH_HOLD_S = 0.8
+
+# Math
+LEVEL_DWELL_S = 1.2
+EASY_LIMIT_S = 10.0
+HARD_LIMIT_S = 15.0
+ANSWER_HOLD_S = 1.0
+ANSWER_SHOWN_S = 1.5  # after time runs out, the answer stays up this long
