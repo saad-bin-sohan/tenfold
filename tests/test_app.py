@@ -15,6 +15,7 @@ from tenfold.camera import Camera, CameraController, CameraError, Status
 from tenfold.detector import HandObservation
 from tenfold.modes.base import Screen
 from tenfold.modes.math_quiz import EASY, next_question
+from tenfold.modes.rps import BEATS, MOVES, Move
 from tenfold.ui import hud, theme
 
 
@@ -496,23 +497,29 @@ GOLDEN = Path(__file__).parent / "fixtures" / "golden_hands.json"
 
 
 class Poses:
-    """Finds hands holding up `total` fingers, made from real landmarks."""
+    """Finds hands holding up `total` fingers, or one with exactly the `fingers` given, made from
+    real landmarks.
+    """
 
     def __init__(self) -> None:
         cases = json.loads(GOLDEN.read_text("utf-8"))["cases"]
         self.by_count = {sum(case["expected_fingers"]): case for case in cases}
+        self.by_fingers = {tuple(case["expected_fingers"]): case for case in cases}
         self.total: int | None = None
+        self.fingers: tuple[int, ...] | None = None  # thumb to pinky; overrides `total`
 
     def detect(self, frame_bgr, timestamp_ms):
+        if self.fingers is not None:
+            return [self._hand(self.by_fingers[self.fingers], "Left", 900)]
         if self.total is None:
             return []
         counts = [self.total] if self.total <= 5 else [5, self.total - 5]
         # The camera faces the user, so their left hand is on the picture's right.
         places = (("Left", 900), ("Right", 300))
-        return [self._hand(count, *place) for count, place in zip(counts, places, strict=False)]
+        cases = [self.by_count[count] for count in counts]
+        return [self._hand(case, *place) for case, place in zip(cases, places, strict=False)]
 
-    def _hand(self, count: int, side: str, wrist_x: int) -> HandObservation:
-        case = self.by_count[count]
+    def _hand(self, case: dict, side: str, wrist_x: int) -> HandObservation:
         points = np.array(case["image_px"], float)
         points += np.array((wrist_x, 500.0)) - points[0]
         return HandObservation(side, 0.9, points, np.array(case["world_m"], float))
@@ -577,7 +584,8 @@ def test_keys_move_between_the_screens(opener, screen):
     assert {"Math", "Easy", "Hard"} <= after("3")
     assert "Get ready" in after("1")
     assert "Tenfold" in after("m")
-    assert {"Tenfold", "Rock Paper Scissors is coming soon"} <= after("4")
+    assert {"FIRST TO 3", "Get ready", "YOU", "COMPUTER", "M menu"} <= after("4")
+    assert "Tenfold" in after("m")
 
 
 def test_esc_closes_the_key_list_before_it_leaves_the_screen(opener, screen):
@@ -614,19 +622,6 @@ def test_leaving_count_mode_drops_a_report_that_is_counting_down(opener, monkeyp
     harness.press("m")
     harness.step(5.0)
     assert not prompts
-
-
-def test_a_game_still_to_come_is_announced_once(opener, monkeypatch):
-    messages = record(monkeypatch, "message")
-    player = Poses()
-    harness = Harness(opener, detector=player, start=Screen.MENU)
-    harness.live()
-    player.total = 4
-    play(harness, 5.0)
-    assert ("Rock Paper Scissors is coming soon",) in messages
-    messages.clear()
-    play(harness, 1.0)
-    assert not messages  # still holding 4, and it has not chosen again
 
 
 def test_nothing_is_chosen_behind_the_key_list(opener, screen):
@@ -724,3 +719,53 @@ def test_a_whole_math_game_through_the_app_with_a_fist_for_zero(opener, screen, 
     restarted.press("3")
     restarted.press("2")
     assert {"HARD BEST", "0"} <= look(restarted, screen)  # each level has its own
+
+
+THROWS = {Move.ROCK: (0, 0, 0, 0, 0), Move.PAPER: (1, 1, 1, 1, 1), Move.SCISSORS: (0, 1, 1, 0, 0)}
+
+
+def test_two_matches_of_rock_paper_scissors_through_the_app_keep_the_tally(
+    opener, screen, tmp_path
+):
+    player = Poses()
+    file = tmp_path / "settings.json"
+    harness = Harness(
+        opener, detector=player, start=Screen.MENU, settings_file=file, rng=random.Random(11)
+    )
+    harness.live()
+    held = partial(hold_up, harness, player, screen)
+    computer = random.Random(11)  # foretells the app's computer, to choose how each round ends
+
+    def throw(*, win: bool) -> None:
+        theirs = computer.choice(MOVES)
+        winner = next(move for move in MOVES if BEATS[move] is theirs)
+        for _ in range(80):  # the next countdown starts by itself while a hand is there
+            screen.clear()
+            play(harness, 0.1)
+            if "3" in screen:
+                break
+        else:
+            pytest.fail("no countdown")
+        player.fingers = THROWS[winner if win else BEATS[theirs]]
+        result = "You win!" if win else "Computer wins"
+        for _ in range(60):
+            screen.clear()
+            play(harness, 0.1)
+            if result in screen:
+                return
+        pytest.fail(f"never saw {result!r}")
+
+    held(4, "FIRST TO 3")  # four fingers choose Rock Paper Scissors on the menu
+    for _ in range(3):
+        throw(win=True)
+    assert storage.load_settings(file).rps_tally == {"wins": 1, "losses": 0}
+    player.fingers = None
+    held(None, "YOU WIN!")
+    held(1, "Get ready")  # one finger plays again
+    for _ in range(3):
+        throw(win=False)
+    player.fingers = None
+    held(None, "COMPUTER WINS")
+    assert {"0 \u2013 3", "Matches won", "Matches lost"} <= set(screen)
+    held(2, "Tenfold")  # two fingers go back to the menu
+    assert storage.load_settings(file).rps_tally == {"wins": 1, "losses": 1}

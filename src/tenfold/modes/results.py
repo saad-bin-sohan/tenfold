@@ -8,7 +8,7 @@ from tenfold import config
 from tenfold.modes.base import ModeRequest, Screen
 from tenfold.modes.dwell import Dwell
 from tenfold.tracking import HandState
-from tenfold.ui import game
+from tenfold.ui import game, theme
 
 
 class Results:
@@ -26,7 +26,23 @@ class Results:
         return None if number is None else self._choices[number]
 
     def draw(
-        self, canvas: np.ndarray, score: int, rows: Sequence[tuple[str, str]], *, cheer: bool
+        self,
+        canvas: np.ndarray,
+        score: int | str,
+        rows: Sequence[tuple[str, str]],
+        *,
+        cheer: bool,
+        heading: str = "FINAL SCORE",
+        heading_color: tuple[int, int, int] = theme.MUTED,
     ) -> None:
         held, progress = self._dwell.held, self._dwell.progress
-        game.results(canvas, score, rows, held, progress, cheer=cheer)
+        game.results(
+            canvas,
+            score,
+            rows,
+            held,
+            progress,
+            cheer=cheer,
+            heading=heading,
+            heading_color=heading_color,
+        )

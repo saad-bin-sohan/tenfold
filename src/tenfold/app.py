@@ -33,6 +33,7 @@ from tenfold.modes.base import Mode, ModeRequest, Screen
 from tenfold.modes.count import Count
 from tenfold.modes.math_quiz import MathLevels, MathQuiz
 from tenfold.modes.menu import Menu
+from tenfold.modes.rps import RockPaperScissors
 from tenfold.modes.show_me import ShowMe
 from tenfold.storage import Settings
 from tenfold.tracking import HandState, TrackedHand, Tracker
@@ -150,9 +151,7 @@ class App:
         self._typed = ""
         self._capture_at: float | None = None  # when a delayed report is due
         self._rng = rng or random.Random()
-        first = self._build(ModeRequest(start))
-        assert first is not None
-        self._screen, self._mode = start, first
+        self._screen, self._mode = start, self._build(ModeRequest(start))
 
     def run(self) -> None:
         self.camera.start(self._clock())
@@ -226,11 +225,11 @@ class App:
         elif key == ESC or pressed == "m":
             self.help = False
             if self._screen is not Screen.MENU:
-                self._open(ModeRequest(Screen.MENU), now)
+                self._open(ModeRequest(Screen.MENU))
         elif self._frame is not None:  # a screen's own keys act only while it can be seen
             request = self._mode.key(pressed, now)
             if request is not None:
-                self._open(request, now)
+                self._open(request)
         return True
 
     def compose(self, frame: np.ndarray | None, now: float, *, notices: bool = True) -> np.ndarray:
@@ -263,7 +262,7 @@ class App:
                 hud.message(image, self._message)
         if self.debug:
             # Below whatever the screen has in its top-left corner.
-            corners = {Screen.COUNT: 204, Screen.SHOW_ME: 136, Screen.MATH: 136}
+            corners = {Screen.COUNT: 204, Screen.SHOW_ME: 136, Screen.MATH: 136, Screen.RPS: 136}
             top = 16 if frame is None else corners.get(self._screen, 16)
             hud.debug_panel(image, self._debug_lines(frame, now), top=top)
         return image
@@ -288,8 +287,8 @@ class App:
         self._message, self._message_until = message, now + config.MESSAGE_S
         self._drawn_at = -math.inf
 
-    def _build(self, request: ModeRequest) -> Mode | None:
-        """The mode a request asks for, or None for a game that is still to come."""
+    def _build(self, request: ModeRequest) -> Mode:
+        """The mode a request asks for."""
         match request.mode:
             case Screen.MENU:
                 tip = menu.MAC_TIP if sys.platform == "darwin" else ""
@@ -308,20 +307,27 @@ class App:
                 best = self.settings.best_scores.get(key, 0)
                 save = partial(self._save_best, key)
                 return MathQuiz(level, rng=self._rng, best=best, save_best=save)
-        return None
+            case Screen.RPS:
+                tally = self.settings.rps_tally
+                return RockPaperScissors(
+                    rng=self._rng,
+                    wins=tally["wins"],
+                    losses=tally["losses"],
+                    save_tally=self._save_tally,
+                )
 
-    def _open(self, request: ModeRequest, now: float) -> None:
-        mode = self._build(request)
-        if mode is None:
-            self._say(f"{menu.CARDS[request.mode][0]} is coming soon", now)
-            return
-        self._screen, self._mode = request.mode, mode
+    def _open(self, request: ModeRequest) -> None:
+        self._screen, self._mode = request.mode, self._build(request)
         self._capture_at = None
         self.help = False
         self._drawn_at = -math.inf
 
     def _save_best(self, game: str, score: int) -> None:
         self.settings.best_scores[game] = score
+        self._save_settings()
+
+    def _save_tally(self, wins: int, losses: int) -> None:
+        self.settings.rps_tally = {"wins": wins, "losses": losses}
         self._save_settings()
 
     def _save_settings(self) -> None:
@@ -418,7 +424,7 @@ class App:
         if frame is not None and self._report is None and not self.help:
             request = self._mode.update(self._state, now)
             if request is not None:
-                self._open(request, now)
+                self._open(request)
         if self._capture_at is not None and now >= self._capture_at:
             self._capture(now)
         self.window.show(self.compose(frame, now))

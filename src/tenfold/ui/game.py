@@ -8,10 +8,11 @@ from collections.abc import Sequence
 import cv2
 import numpy as np
 
-from tenfold.ui import draw, hud, theme
+from tenfold.ui import draw, hud, skeleton, theme
 
 MENU_SHADE = 0.6  # how far the picture is darkened behind the menu
 RESULTS_SHADE = 0.55
+COMPUTER_HAND_SCALE = 0.9  # pixels per unit of its points, on a 720-pixel-tall picture
 
 
 def dim(image: np.ndarray, amount: float) -> None:
@@ -114,13 +115,19 @@ def score_card(image: np.ndarray, label: str, value: int, *, at_left: bool) -> N
 
 
 def target_card(
-    image: np.ndarray, heading: str, words: str, *, bar: float | None, good: bool
+    image: np.ndarray,
+    heading: str,
+    words: str,
+    *,
+    bar: float | None,
+    good: bool,
+    height: int = 192,
 ) -> None:
     """The round, what it asks for and the time left (`bar`, 1 down to 0)."""
     px = draw.sizes(image)
     width, top, middle = px(460), px(24), image.shape[1] // 2
     left = middle - width // 2
-    draw.panel(image, left, top, width, px(192), radius=px(20))
+    draw.panel(image, left, top, width, px(height), radius=px(20))
     muted, bold = theme.MUTED, theme.BOLD
     y = top + px(42)
     draw.text(image, heading, middle, y, px(20), color=muted, weight=bold, center=True)
@@ -151,14 +158,60 @@ def hold_ring(
     draw.text(image, words, x, y, px(19), color=color, weight=theme.BOLD, center=True)
 
 
+def computer_card(image: np.ndarray, points: np.ndarray, raised: Sequence[bool], word: str) -> None:
+    """The computer's move, in the middle of the picture: its hand, and the word for it."""
+    px = draw.sizes(image)
+    width, top, middle = px(300), px(190), image.shape[1] // 2
+    draw.panel(image, middle - width // 2, top, width, px(324), radius=px(20))
+    draw.text(
+        image,
+        "COMPUTER",
+        middle,
+        top + px(36),
+        px(20),
+        color=theme.MUTED,
+        weight=theme.BOLD,
+        center=True,
+    )
+    centre = (points.min(axis=0) + points.max(axis=0)) / 2
+    scale = COMPUTER_HAND_SCALE * image.shape[0] / 720
+    placed = (points - centre) * scale + (middle, top + px(160))
+    skeleton.draw_hand(image, placed, None, raised=raised, mirrored=False)
+    draw.text(image, word, middle, top + px(304), px(44), weight=theme.BOLD, center=True)
+
+
+def move_card(
+    image: np.ndarray, label: str, words: str, color: tuple[int, int, int] = theme.TEXT
+) -> None:
+    """Your hand's move, at the bottom where the other screens show the total."""
+    px = draw.sizes(image)
+    width, height = px(300), px(130)
+    middle, top = image.shape[1] // 2, image.shape[0] - px(50) - height
+    draw.panel(image, middle - width // 2, top, width, height, radius=px(28))
+    size = draw.fitted(words, px(56), width - px(40), theme.BOLD)
+    draw.text(image, words, middle, top + px(80), size, color=color, weight=theme.BOLD, center=True)
+    draw.text(
+        image,
+        label,
+        middle,
+        top + px(114),
+        px(16),
+        color=theme.MUTED,
+        weight=theme.BOLD,
+        center=True,
+    )
+
+
 def results(
     image: np.ndarray,
-    score: int,
+    score: int | str,
     rows: Sequence[tuple[str, str]],
     held: int | None,
     progress: float,
     *,
     cheer: bool,
+    heading: str = "FINAL SCORE",
+    heading_color: tuple[int, int, int] = theme.MUTED,
 ) -> None:
     """The end of a game and its two choices. `cheer` picks out the last row, a new best."""
     dim(image, RESULTS_SHADE)
@@ -168,7 +221,7 @@ def results(
     left = middle - width // 2
     draw.panel(image, left, top, width, px(352), radius=px(24))
     y = top + px(50)
-    draw.text(image, "FINAL SCORE", middle, y, px(20), color=muted, weight=bold, center=True)
+    draw.text(image, heading, middle, y, px(20), color=heading_color, weight=bold, center=True)
     draw.text(image, str(score), middle, top + px(158), px(104), weight=bold, center=True)
     y = top + px(216)
     for row, (label, value) in enumerate(rows):

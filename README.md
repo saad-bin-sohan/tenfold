@@ -31,8 +31,11 @@ The app opens on a menu. Hold up 1 to 4 fingers until the ring fills, or press t
    time runs out you are shown the answer. Each level keeps its own best score.
    - Easy: two numbers from 0 to 5, added or taken away, 10 seconds.
    - Hard: three numbers from 0 to 10, 15 seconds. The answer is never more than 10.
-
-Rock Paper Scissors is still to come.
+4. **Rock Paper Scissors**: first to three rounds against the computer, using one hand. When "GO!"
+   comes up, show rock (a closed hand), paper (four fingers up) or scissors (index and middle
+   fingers up); the thumb does not matter. The computer chooses before the countdown begins, and
+   its hand is drawn once yours has been read. A move that can't be read is played again. Ties do
+   not count, and the matches you win and lose are kept.
 
 After a choice, the same fingers choose nothing more until you change them or lower your hands. At
 the end of a game, hold up 1 to play again or 2 for the menu.
@@ -44,7 +47,7 @@ the end of a game, hold up 1 to play again or 2 for the menu.
 | `Q` or close the window | Quit |
 | `M` or `Esc` | Back to the menu |
 | `1`–`4` | Choose a mode on the menu, a level in Math, or an option at the end of a game |
-| `Space` | Start a game at once, or play again |
+| `Space` | Start a game or the next round at once, or play again |
 | `H` | Show or hide the list of keys; a game waits meanwhile |
 | `P` | Save a photo to `Pictures/Tenfold` in your home folder |
 | `R` | Report a wrong count (Count mode) |

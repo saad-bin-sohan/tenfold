@@ -72,7 +72,7 @@ MENU_DWELL_S = 1.2
 RESULT_DWELL_S = 1.5
 GAP_S = 0.5  # updates further apart mean nobody was watching: holds restart and clocks wait
 
-# Both games
+# Games
 ROUNDS = 10
 HIT_POINTS = 100
 SPEED_POINTS = 100  # on top for an instant answer, shrinking to none at the time limit
@@ -89,3 +89,11 @@ EASY_LIMIT_S = 10.0
 HARD_LIMIT_S = 15.0
 ANSWER_HOLD_S = 1.0
 ANSWER_SHOWN_S = 1.5  # after time runs out, the answer stays up this long
+
+# Rock Paper Scissors
+RPS_WINS = 3  # rounds won that take a match; ties do not count
+BEAT_S = 0.7  # how long each of "3", "2", "1" and "GO!" stays up
+SAMPLE_FROM_S = 0.25  # the player's move is read from this long after "GO!" comes up
+SAMPLE_TO_S = 0.65  # until this long after
+AGREEING_PERCENT = 50  # share of those frames that must show the same move
+NEXT_ROUND_S = 2.0  # what a round showed stays at least this long
