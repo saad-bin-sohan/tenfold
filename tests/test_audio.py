@@ -206,10 +206,25 @@ def test_an_error_while_playing_gives_silence_and_is_said_once(caplog, monkeypat
     assert not audio.working
 
 
+def test_the_volume_set_before_the_output_opens_applies_from_its_first_block():
+    audio, streams = opened()
+    audio.set_volume(0.5)
+    audio.start()
+    audio.play(flat(8, 0.4), 1.0)
+    block = np.zeros((8, 1), np.float32)
+    streams[0].callback(block, 8, None, None)
+    assert heard(block[:, 0]) == pytest.approx([0.2] * 8, abs=1e-6)
+    audio.set_volume(0.0)
+    audio.play(flat(8, 0.4), 1.0)
+    streams[0].callback(block, 8, None, None)
+    assert not block.any()
+
+
 def test_silent_output_takes_everything_and_does_nothing():
     silent = Silent()
     silent.start()
     silent.play(flat(10), 1.0)
+    silent.set_volume(0.5)
     silent.damp("a", fade=0.1)
     silent.close()
     assert not silent.working

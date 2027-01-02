@@ -14,8 +14,17 @@ SAMPLE_RATE = 48_000
 SEED = 3  # of the noise that sets a string moving
 
 STEEL = {"bright": 0.85, "t60": 3.4, "pick_pos": 0.13}
-# Frequency, Q and gain in dB of the resonances of a guitar's body.
+NYLON = {"bright": 0.45, "t60": 2.2, "pick_pos": 0.20}
+UKULELE = {"bright": 0.55, "t60": 1.4, "pick_pos": 0.22}
+# Frequency, Q and gain in dB of the resonances of each body.
 BODY_GUITAR = ((100, 4, 7), (205, 5, 6), (420, 6, 3), (2800, 1, 2))
+BODY_UKE = ((260, 4, 6), (520, 5, 4), (900, 3, 2), (3200, 1, 2))
+# How each instrument's strings are set moving, and the body they sound through.
+RECIPES = {
+    "steel": (STEEL, BODY_GUITAR),
+    "nylon": (NYLON, BODY_GUITAR),
+    "ukulele": (UKULELE, BODY_UKE),
+}
 
 
 def hz(midi: int) -> float:
@@ -97,31 +106,37 @@ def reverb(x: np.ndarray, seconds: float = 0.9, wet: float = 0.16) -> np.ndarray
 class Notes(Protocol):
     """Where a screen gets its sounds. Tests give it a stand-in."""
 
-    def steel(self, midi: int) -> np.ndarray: ...
-    def prepare(self, midis: Iterable[int]) -> object: ...
+    def note(self, instrument: str, midi: int, twin: int = 0) -> np.ndarray: ...
+    def prepare(self, instrument: str, notes: Iterable[tuple[int, int]]) -> object: ...
 
 
 class Bank:
     """Each note, rendered when first wanted and kept, as 32-bit floats ready for the mixer."""
 
     def __init__(self) -> None:
-        self._notes: dict[int, np.ndarray] = {}
+        self._notes: dict[tuple[str, int, int], np.ndarray] = {}
 
-    def steel(self, midi: int) -> np.ndarray:
-        """A steel string sounding this note."""
-        if (sound := self._notes.get(midi)) is None:
-            rng = np.random.default_rng((SEED, midi))  # the same note in whatever order
-            sound = reverb(body(pluck(midi, rng, **STEEL))).astype(np.float32)
-            self._notes[midi] = sound
+    def note(self, instrument: str, midi: int, twin: int = 0) -> np.ndarray:
+        """A string of `instrument` (a name in `RECIPES`) sounding this note.
+
+        `twin` tells apart strings that play the same note. Each is set moving by its own noise,
+        as real ones are: two copies of one sound would thin out or double with the strum's speed.
+        """
+        key = (instrument, midi, twin)
+        if (sound := self._notes.get(key)) is None:
+            string, peaks = RECIPES[instrument]
+            rng = np.random.default_rng((SEED, midi, twin))  # the same in whatever order
+            sound = reverb(body(pluck(midi, rng, **string), peaks)).astype(np.float32)
+            self._notes[key] = sound
         return sound
 
-    def prepare(self, midis: Iterable[int]) -> threading.Thread:
-        """Render in the background what a screen is about to play, in the order given."""
-        wanted = list(dict.fromkeys(midis))
+    def prepare(self, instrument: str, notes: Iterable[tuple[int, int]]) -> threading.Thread:
+        """Render in the background the (midi, twin) notes a screen may play, in this order."""
+        wanted = list(dict.fromkeys(notes))
 
         def render() -> None:
-            for midi in wanted:
-                self.steel(midi)
+            for midi, twin in wanted:
+                self.note(instrument, midi, twin)
 
         thread = threading.Thread(target=render, daemon=True)
         thread.start()

@@ -25,6 +25,8 @@ def test_each_screen_knows_the_one_above_it():
             assert parent(ModeRequest(screen)) == ModeRequest(page)
     quiz = ModeRequest(Screen.MATH, {"level": EASY})
     assert parent(quiz) == ModeRequest(Screen.MATH)  # back to the choice of level
+    guitar = ModeRequest(Screen.GUITAR, {"strings": "nylon"})
+    assert parent(guitar) == ModeRequest(Screen.GUITAR)  # back to the choice of strings
     assert title(Screen.PIANO) == "Finger piano"
 
 

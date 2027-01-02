@@ -1,4 +1,4 @@
-"""Which strings the moving fingertips cross, when, and how hard.
+"""Which strings the moving fingertips cross, when, and how hard. And when a fist stops them.
 
 Time is passed in, and places are those of a 1280x720 picture as it appears on screen.
 """
@@ -18,16 +18,23 @@ class Strings:
     left: float
     right: float
 
+    def near(self, x: float, y: float, margin: float) -> bool:
+        """Whether a place is among the strings, or no further than `margin` from them."""
+        across = self.left - margin <= x <= self.right + margin
+        return across and self.ys[0] - margin <= y <= self.ys[-1] + margin
 
-GUITAR_STRINGS = Strings(
-    tuple(
-        config.GUITAR_STRING_TOP
-        + string * (config.GUITAR_STRING_BOTTOM - config.GUITAR_STRING_TOP) / 5
-        for string in range(6)
-    ),
-    left=0.0,
-    right=config.GUITAR_STRING_END,
-)
+    def mirrored(self) -> Strings:
+        """The same strings seen in a mirror, as a left-handed player holds them."""
+        return Strings(self.ys, config.LAYOUT_WIDTH - self.right, config.LAYOUT_WIDTH - self.left)
+
+
+def _evenly(count: int, top: float, bottom: float) -> Strings:
+    ys = tuple(top + string * (bottom - top) / (count - 1) for string in range(count))
+    return Strings(ys, left=0.0, right=config.STRING_END)
+
+
+GUITAR_STRINGS = _evenly(6, config.GUITAR_STRING_TOP, config.GUITAR_STRING_BOTTOM)
+UKULELE_STRINGS = _evenly(4, config.UKULELE_STRING_TOP, config.UKULELE_STRING_BOTTOM)
 
 
 @dataclass(frozen=True)
@@ -126,3 +133,23 @@ class Strummer:
             strikes.append(Strike(string, loudness, when - first, new_stroke))
             self._struck[string] = (when, down, self._stroke)
         return strikes
+
+
+class FistMute:
+    """A fist resting on the strings stops them, once it has stayed a moment."""
+
+    def __init__(self) -> None:
+        self._since: float | None = None
+        self._done = False
+
+    def update(self, fist_on_strings: bool, now: float) -> bool:
+        """True once for each visit of a fist, when it has been there long enough."""
+        if not fist_on_strings:
+            self._since, self._done = None, False
+            return False
+        if self._since is None:
+            self._since = now
+        if self._done or now - self._since < config.FIST_MUTE_S - _SLACK:
+            return False
+        self._done = True
+        return True

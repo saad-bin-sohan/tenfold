@@ -61,8 +61,8 @@ def title(screen: Screen) -> str:
 
 def parent(request: ModeRequest) -> ModeRequest | None:
     """The screen one level up, or None from the start menu."""
-    if request.mode is Screen.MATH and "level" in request.options:
-        return ModeRequest(Screen.MATH)  # from a quiz to the choice of level
+    if request.options:  # a quiz or a guitar: back to where its level or strings are chosen
+        return ModeRequest(request.mode)
     if request.mode not in _LEADING_TO:
         return None
     return ModeRequest(_LEADING_TO[request.mode][0])

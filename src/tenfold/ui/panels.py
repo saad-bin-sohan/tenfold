@@ -7,6 +7,7 @@ from collections.abc import Callable, Sequence
 
 import numpy as np
 
+from tenfold import config
 from tenfold.ui import draw, theme
 
 WARNING = (60, 150, 250)  # orange, as blue, green, red
@@ -56,14 +57,16 @@ def chord_cards(image: np.ndarray, cards: Sequence[tuple[str, str]], current: st
         draw.text(image, how, middle, top + px(80), px(18), color=theme.MUTED, center=True)
 
 
-def hand_hints(image: np.ndarray, *, mirrored: bool) -> None:
-    """Which hand does what, written where each one appears."""
+def hand_hints(image: np.ndarray, *, strum_hand: str, mirrored: bool) -> None:
+    """Which hand does what, written where each one appears. `strum_hand` is Left or Right."""
     px = _sizes(image)
-    left, right = (px(173), px(160)), (px(982), px(250))
-    if not mirrored:  # the user's left hand then shows on the right
-        left, right = right, left
-    _legible(image, "left hand picks the chord", *left, px(19))
-    _legible(image, "right hand strums", *right, px(19))
+    chord_hand = next(hand for hand in config.HANDS if hand != strum_hand)
+    chord_x, strum_x = 173, 982
+    if (chord_hand == "Left") != mirrored:  # the chord hand shows on the right
+        chord_x, strum_x = config.LAYOUT_WIDTH - chord_x, config.LAYOUT_WIDTH - strum_x
+    words = f"{chord_hand.lower()} hand picks the chord"
+    _legible(image, words, px(chord_x), px(160), px(19))
+    _legible(image, f"{strum_hand.lower()} hand strums", px(strum_x), px(250), px(19))
 
 
 def notice(image: np.ndarray, string: str) -> None:

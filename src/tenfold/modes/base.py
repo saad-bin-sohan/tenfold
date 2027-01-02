@@ -3,7 +3,7 @@
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from enum import Enum, auto
-from typing import Any, Protocol
+from typing import Any, Protocol, runtime_checkable
 
 import numpy as np
 
@@ -52,3 +52,10 @@ class Mode(Protocol):
     def update(self, state: HandState, now: float) -> ModeRequest | None: ...
     def key(self, key: str, now: float) -> ModeRequest | None: ...
     def draw(self, canvas: np.ndarray, state: HandState, now: float) -> None: ...
+
+
+@runtime_checkable
+class Layered(Protocol):
+    """A screen with something to draw behind the hands, such as the instrument they play."""
+
+    def draw_under(self, canvas: np.ndarray, state: HandState, now: float) -> None: ...

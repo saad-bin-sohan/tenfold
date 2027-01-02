@@ -2,7 +2,14 @@
 
 import pytest
 
-from tenfold.music.strum import GUITAR_STRINGS, Strike, Strummer, Tip
+from tenfold.music.strum import (
+    GUITAR_STRINGS,
+    UKULELE_STRINGS,
+    FistMute,
+    Strike,
+    Strummer,
+    Tip,
+)
 
 FRAME = 1 / 30
 YS = GUITAR_STRINGS.ys
@@ -139,3 +146,37 @@ def test_a_second_strum_after_a_pause_plays_again():
     # Lifted out of the way of the strings, then down again.
     strummer.update([], 1.0)
     assert len(sweep_hand(strummer, range(201, 561, 20), start=1.1)) == 6
+
+
+def test_the_ukulele_has_four_strings_40_px_apart():
+    assert UKULELE_STRINGS.ys == (390.0, 430.0, 470.0, 510.0)
+    assert strings(move(Strummer(UKULELE_STRINGS), [370, 530])) == [0, 1, 2, 3]
+
+
+def test_mirrored_strings_are_played_on_the_other_side():
+    mirrored = GUITAR_STRINGS.mirrored()
+    assert (mirrored.left, mirrored.right, mirrored.ys) == (280.0, 1280.0, YS)
+    assert mirrored.mirrored() == GUITAR_STRINGS
+    assert len(move(Strummer(mirrored), [340, 560], x=1200)) == 6
+    assert move(Strummer(mirrored), [340, 560], x=200) == []
+
+
+def test_near_the_strings_means_within_the_margin_of_their_band():
+    assert GUITAR_STRINGS.near(500, 450, 60)
+    assert GUITAR_STRINGS.near(-60, TOP - 60, 60)
+    assert not GUITAR_STRINGS.near(-61, TOP, 60)
+    assert not GUITAR_STRINGS.near(500, YS[-1] + 61, 60)
+
+
+def test_a_fist_mutes_once_when_it_has_rested_150_ms():
+    mute = FistMute()
+    times = [0.0, 0.1, 0.149, 0.15, 0.2, 1.0]
+    assert [mute.update(True, t) for t in times] == [False, False, False, True, False, False]
+    assert not mute.update(False, 1.1)  # gone, so the next visit counts afresh
+    assert [mute.update(True, t) for t in (2.0, 2.1, 2.2)] == [False, False, True]
+
+
+def test_a_fist_passing_over_the_strings_does_not_mute():
+    mute = FistMute()
+    seen = [True, True, True, False, True, True, True, False]
+    assert not any(mute.update(there, frame * FRAME) for frame, there in enumerate(seen))

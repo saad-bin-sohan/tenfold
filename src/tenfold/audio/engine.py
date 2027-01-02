@@ -137,6 +137,7 @@ class Output(Protocol):
         self, sound: np.ndarray, gain: float, *, delay: float = 0.0, group: Hashable = None
     ) -> None: ...
     def damp(self, group: Hashable, *, fade: float) -> None: ...
+    def set_volume(self, level: float) -> None: ...
     def details(self) -> list[str]: ...
     def close(self) -> None: ...
 
@@ -155,6 +156,9 @@ class Silent:
         pass
 
     def damp(self, group: Hashable, *, fade: float) -> None:
+        pass
+
+    def set_volume(self, level: float) -> None:
         pass
 
     def details(self) -> list[str]:
@@ -253,6 +257,10 @@ class Audio:
     def damp(self, group: Hashable, *, fade: float) -> None:
         if self.working:
             self.mixer.post(Damp(group, round(fade * SAMPLE_RATE)))
+
+    def set_volume(self, level: float) -> None:
+        # Posted even before the stream opens: the mixer takes it with its first block.
+        self.mixer.post(SetVolume(level))
 
     def details(self) -> list[str]:
         """Lines for the debug overlay. None until a screen has asked for sound."""

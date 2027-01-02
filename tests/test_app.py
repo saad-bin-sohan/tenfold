@@ -591,7 +591,11 @@ def test_keys_move_between_the_screens(opener, screen):
     assert {"FIRST TO 3", "Get ready", "YOU", "COMPUTER", "M menu"} <= after("3")
     assert "Tenfold" in after("m")  # M goes all the way
     assert {"Music", "Guitar", "Air drums", "Songs", "Back"} <= after("3")
-    assert {"Acoustic guitar", "mute", "right hand strums", "Back"} <= after("1")
+    assert {"Guitar", "Steel strings", "Nylon strings", "Back"} <= after("1")
+    assert {"Acoustic guitar", "Nylon strings • Free play", "right hand strums"} <= after("2")
+    assert "Steel strings" in after(chr(27))  # back to the choice of strings
+    assert {"Guitar", "Ukulele"} <= after(chr(27))
+    assert {"Ukulele", "Four strings • Free play", "mute", "Back"} <= after("2")
     assert "Play with your hands" not in screen
     assert {"Guitar", "Ukulele"} <= after(chr(27))
     assert "Play with your hands" in after(chr(27))  # the start menu
@@ -599,7 +603,7 @@ def test_keys_move_between_the_screens(opener, screen):
 
 
 @pytest.mark.parametrize(
-    ("key", "name"), [("2", "Ukulele"), ("3", "Finger piano"), ("4", "Air drums"), ("5", "Songs")]
+    ("key", "name"), [("3", "Finger piano"), ("4", "Air drums"), ("5", "Songs")]
 )
 def test_instruments_still_to_come_say_so(opener, screen, key, name):
     harness = Harness(opener, start=Screen.MUSIC)
@@ -832,6 +836,7 @@ def test_strumming_through_the_app_plays_the_chord_of_the_other_hand(opener):
     harness.live()
     harness.press("3")
     harness.press("1")
+    harness.press("1")  # steel strings
     assert audio.started
 
     player.chord_hand = True
@@ -847,9 +852,9 @@ def test_strumming_through_the_app_plays_the_chord_of_the_other_hand(opener):
     assert audio.played[0][1] == pytest.approx(config.STRING_GAIN * (0.3 + 300 / 2500))
 
 
-def test_holding_a_fingertip_on_back_goes_up_one_level(opener, screen):
+def test_holding_a_fingertip_on_back_goes_up_one_level_at_a_time(opener, screen):
     player = Reaching()
-    harness = Harness(opener, detector=player, start=Screen.GUITAR, bank=FakeBank())
+    harness = Harness(opener, detector=player, start=Screen.UKULELE, bank=FakeBank())
     harness.live()
     player.fingertip = (1190, 660)
     play(harness, 1.0)
@@ -867,10 +872,67 @@ def test_holding_a_fingertip_on_back_goes_up_one_level(opener, screen):
 
 
 def test_the_debug_overlay_shows_the_sound_output(opener, screen):
-    harness = Harness(opener, start=Screen.GUITAR, audio=FakeAudio(), bank=FakeBank())
+    harness = Harness(opener, start=Screen.UKULELE, audio=FakeAudio(), bank=FakeBank())
     harness.live()
     harness.press("d")
     assert "sound as the fake tells it" in look(harness, screen)
+
+
+def test_minus_and_equals_change_the_volume_and_keep_it(opener, screen, tmp_path):
+    file = tmp_path / "settings.json"
+    audio = FakeAudio()
+    harness = Harness(
+        opener, audio=audio, settings=storage.Settings(volume=0.9), settings_file=file
+    )
+    assert audio.volumes == [0.9]  # the saved level is in force from the start
+    harness.live()
+    harness.press("=")
+    assert "Volume 100%" in look(harness, screen)
+    harness.press("+")  # there is no louder
+    harness.press("-")
+    harness.press("_")
+    assert audio.volumes == [0.9, 1.0, 1.0, 0.9, 0.8]
+    assert "Volume 80%" in look(harness, screen)
+    assert storage.load_settings(file).volume == 0.8
+    for _ in range(12):
+        harness.press("-")
+    assert (audio.volumes[-1], storage.load_settings(file).volume) == (0.0, 0.0)
+
+
+def test_the_strings_and_strumming_hand_are_kept_for_next_time(opener, screen, tmp_path):
+    file = tmp_path / "settings.json"
+    options = {"start": Screen.MUSIC, "bank": FakeBank(), "settings_file": file}
+    harness = Harness(opener, **options)
+    harness.live()
+    harness.press("1")
+    harness.press("1")  # steel strings
+    harness.press("g")
+    harness.press("l")
+    saved = storage.load_settings(file)
+    assert (saved.guitar, saved.strum_hand) == ("nylon", "Left")
+    harness.press(chr(27))
+    harness.press("1")
+    assert storage.load_settings(file).guitar == "steel"  # the choice is saved too
+
+    again = Harness(opener, settings=storage.load_settings(file), **options)
+    again.live()
+    again.press("2")  # the ukulele
+    again.opener.sources[-1].push(again.now)
+    assert "left hand strums" in look(again, screen)
+
+
+def test_the_hands_are_drawn_in_front_of_the_instrument(opener):
+    # The fake hand's wrist shows at (1000, 500), where the guitar's body is.
+    options = {"detector": FakeDetector(), "audio": FakeAudio(), "bank": FakeBank()}
+    harness = Harness(opener, start=Screen.MUSIC, mirror=False, **options)
+    harness.hold()
+    harness.press("1")
+    harness.press("1")
+    harness.opener.sources[-1].push(harness.now)
+    harness.step()
+    shown = harness.window.shown[-1]
+    assert tuple(shown[500, 1000]) == theme.TEXT  # the wrist, not wood
+    assert shown[580, 760].any()  # the body below the hand, on a black picture
 
 
 def test_the_output_is_closed_on_quit(opener):

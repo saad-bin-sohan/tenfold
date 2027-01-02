@@ -53,6 +53,7 @@ class FakeAudio:
         self.closed = False
         self.played: list[tuple] = []  # sound, gain, delay, group
         self.damped: list[tuple] = []  # group, fade
+        self.volumes: list[float] = []
 
     def start(self) -> None:
         self.started = True
@@ -62,6 +63,9 @@ class FakeAudio:
 
     def damp(self, group, *, fade) -> None:
         self.damped.append((group, fade))
+
+    def set_volume(self, level) -> None:
+        self.volumes.append(level)
 
     def details(self) -> list[str]:
         return ["sound as the fake tells it"]
@@ -74,13 +78,15 @@ class FakeBank:
     """A note's sound is one sample holding its number, so that tests can read what was played."""
 
     def __init__(self) -> None:
-        self.prepared: list[int] = []
+        self.prepared: dict[str, list[tuple[int, int]]] = {}  # instrument: (midi, twin)
+        self.asked: list[tuple[str, int, int]] = []  # instrument, midi, twin
 
-    def steel(self, midi: int) -> np.ndarray:
+    def note(self, instrument: str, midi: int, twin: int = 0) -> np.ndarray:
+        self.asked.append((instrument, midi, twin))
         return np.full(1, midi, np.float32)
 
-    def prepare(self, midis) -> None:
-        self.prepared = list(midis)
+    def prepare(self, instrument: str, notes) -> None:
+        self.prepared[instrument] = list(notes)
 
 
 @pytest.fixture(autouse=True)

@@ -103,7 +103,9 @@ AUDIO_BLOCK = 256  # samples per callback: 5 ms
 MAX_VOICES = 48
 REPLAY_FADE_S = 0.005  # a string struck again drops its old note this fast, without a click
 DEFAULT_VOLUME = 0.8
+VOLUME_STEP = 0.1  # per press of - or =
 STRING_GAIN = 0.5  # a hard strum of six strings then stays clear of the soft clipping
+NYLON_GAIN = 0.4  # nylon notes come out 2 dB stronger: this evens them with steel
 
 # The layout of the instruments is measured on a picture of this size and scaled to the real one.
 LAYOUT_WIDTH = 1280
@@ -119,11 +121,18 @@ STROKE_GAP_S = 0.15  # strikes closer together than this belong to one stroke
 LOUDNESS_FLOOR = 0.3
 LOUDNESS_SPEED = 2500.0  # pixels per second that add the rest of the loudness
 
-# Guitar screen
+# Guitar and ukulele screens
+GUITAR_TYPES = ("steel", "nylon")  # the kinds of strings a guitar can have
+HANDS = ("Right", "Left")  # the hand that strums; the usual one first
 GUITAR_STRING_TOP = 368.0
 GUITAR_STRING_BOTTOM = 532.0
-GUITAR_STRING_END = 1000.0  # the strings run from the left edge to here
+UKULELE_STRING_TOP = 390.0
+UKULELE_STRING_BOTTOM = 510.0
+STRING_END = 1000.0  # the strings run from the left edge to here
+FIST_MUTE_S = 0.15  # a fist resting this long on the strings stops them
+FIST_MUTE_MARGIN = 60.0  # its wrist may be this far outside them
 MUTE_FADE_S = 0.06
 VIBRATION_PX = 14.0  # how far the loudest string swings at first
-VIBRATION_DECAY_S = 0.6
+GUITAR_RING_S = 0.6  # the swing dies away with this time constant
+UKULELE_RING_S = 0.4
 VIBRATION_HZ = 7.0  # how fast the waves on it travel, slow enough to see at 30 FPS

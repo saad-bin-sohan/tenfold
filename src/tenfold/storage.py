@@ -28,6 +28,9 @@ class Settings:
     smoothing: str = config.DEFAULT_SMOOTHING
     best_scores: dict[str, int] = field(default_factory=dict)
     rps_tally: dict[str, int] = field(default_factory=_no_games)
+    guitar: str = config.GUITAR_TYPES[0]  # the strings last played
+    strum_hand: str = config.HANDS[0]
+    volume: float = config.DEFAULT_VOLUME
 
 
 def data_folder(platform: str = sys.platform, env: Mapping[str, str] = os.environ) -> Path:
@@ -72,6 +75,13 @@ def load_settings(path: Path) -> Settings:
         settings.smoothing = level
     settings.best_scores = _counts(saved.get("best_scores"))
     settings.rps_tally |= _counts(saved.get("rps_tally"))
+    if (guitar := saved.get("guitar")) in config.GUITAR_TYPES:
+        settings.guitar = guitar
+    if (hand := saved.get("strum_hand")) in config.HANDS:
+        settings.strum_hand = hand
+    volume = saved.get("volume")
+    if type(volume) in (int, float) and 0 <= volume <= 1:  # NaN fails both comparisons
+        settings.volume = float(volume)
     return settings
 
 

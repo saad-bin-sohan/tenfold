@@ -68,6 +68,32 @@ def test_bad_values_are_dropped_one_by_one(tmp_path):
     )
 
 
+def test_the_music_settings_come_back_as_saved(tmp_path):
+    path = tmp_path / "settings.json"
+    saved = storage.Settings(guitar="nylon", strum_hand="Left", volume=0.3)
+    storage.save_settings(path, saved)
+    assert storage.load_settings(path) == saved
+    path.write_text('{"volume": 0}')
+    assert storage.load_settings(path).volume == 0.0
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        '{"guitar": "banjo", "strum_hand": "Both", "volume": 1.5}',
+        '{"guitar": ["steel"], "strum_hand": 1, "volume": -0.1}',
+        '{"guitar": null, "strum_hand": "right", "volume": "loud"}',
+        '{"volume": true}',
+        '{"volume": NaN}',
+    ],
+)
+def test_bad_music_settings_get_their_defaults(tmp_path, content):
+    path = tmp_path / "settings.json"
+    path.write_text(content)
+    assert storage.load_settings(path) == storage.Settings()
+    assert storage.Settings().volume == 0.8
+
+
 def test_failing_to_save_is_only_logged(tmp_path, caplog):
     (tmp_path / "taken").write_text("")
     storage.save_settings(tmp_path / "taken" / "settings.json", storage.Settings())

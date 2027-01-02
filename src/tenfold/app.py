@@ -32,13 +32,14 @@ from tenfold.camera import (
 from tenfold.detector import Detector, HandDetector, ModelError
 from tenfold.modes import menu, show_me
 from tenfold.modes.back import Back
-from tenfold.modes.base import Mode, ModeRequest, Screen, View
+from tenfold.modes.base import Layered, Mode, ModeRequest, Screen, View
 from tenfold.modes.count import Count
 from tenfold.modes.math_quiz import MathLevels, MathQuiz
 from tenfold.modes.menu import Menu
+from tenfold.modes.pickers import GuitarPicker
 from tenfold.modes.rps import RockPaperScissors
 from tenfold.modes.show_me import ShowMe
-from tenfold.modes.strings import Guitar
+from tenfold.modes.strings import GUITARS, UKULELE, Fretted, Instrument
 from tenfold.storage import Settings
 from tenfold.tracking import HandState, TrackedHand, Tracker
 from tenfold.ui import hud, skeleton, theme
@@ -158,6 +159,7 @@ class App:
         self._capture_at: float | None = None  # when a delayed report is due
         self._rng = rng or random.Random()
         self._audio = audio or Silent()
+        self._audio.set_volume(self.settings.volume)
         self._bank = bank or Bank()
         self._request = ModeRequest(start)
         mode = self._build(self._request)
@@ -227,6 +229,8 @@ class App:
             self.debug = not self.debug
         elif pressed in ("[", "]"):
             self._change_smoothing(1 if pressed == "]" else -1, now)
+        elif pressed in ("-", "_", "=", "+"):  # with or without Shift
+            self._change_volume(-1 if pressed in ("-", "_") else 1, now)
         elif pressed == "h":
             self.help = not self.help
         elif pressed == "p":
@@ -259,6 +263,8 @@ class App:
                 image = np.full_like(frame, theme.BACKGROUND)
             else:
                 image = cv2.flip(frame, 1) if self.mirror else frame.copy()
+            if isinstance(self._mode, Layered):
+                self._mode.draw_under(image, self._state, now)
             for hand in self._state.hands:
                 skeleton.draw_hand(
                     image,
@@ -276,13 +282,13 @@ class App:
             elif self._capture_at is not None:
                 hud.countdown(image, max(1, math.ceil(self._capture_at - now)))
             elif self._message:
-                below_chords = 128 if self._screen is Screen.GUITAR else 24
+                below_chords = 128 if isinstance(self._mode, Fretted) else 24
                 hud.message(image, self._message, top=below_chords)
         if self.debug:
             # Below whatever the screen has in its top-left corner.
             corners = {Screen.COUNT: 204, Screen.SHOW_ME: 136, Screen.MATH: 136, Screen.RPS: 136}
-            corners[Screen.GUITAR] = 150
-            top = 16 if frame is None else corners.get(self._screen, 16)
+            corner = 150 if isinstance(self._mode, Fretted) else corners.get(self._screen, 16)
+            top = 16 if frame is None else corner
             hud.debug_panel(image, self._debug_lines(frame, now), top=top)
         return image
 
@@ -350,10 +356,27 @@ class App:
                     save_tally=self._save_tally,
                 )
             case Screen.GUITAR:
-                back = self._back(request)
-                return Guitar(audio=self._audio, bank=self._bank, view=self._view, back=back)
+                name = request.options.get("strings")
+                if name is None:  # from the menu: ask which strings first
+                    return GuitarPicker(self._state.total, back=self._back(request))
+                self._save_guitar(name)
+                return self._fretted(GUITARS[name], self._back(request))
+            case Screen.UKULELE:
+                return self._fretted(UKULELE, self._back(request))
             case _:
                 return None
+
+    def _fretted(self, instrument: Instrument, back: Back) -> Fretted:
+        return Fretted(
+            instrument,
+            audio=self._audio,
+            bank=self._bank,
+            view=self._view,
+            back=back,
+            strum_hand=self.settings.strum_hand,
+            save_guitar=self._save_guitar,
+            save_strum_hand=self._save_strum_hand,
+        )
 
     def _open(self, request: ModeRequest, now: float) -> None:
         mode = self._build(request)
@@ -373,6 +396,14 @@ class App:
         self.settings.rps_tally = {"wins": wins, "losses": losses}
         self._save_settings()
 
+    def _save_guitar(self, name: str) -> None:
+        self.settings.guitar = name
+        self._save_settings()
+
+    def _save_strum_hand(self, hand: str) -> None:
+        self.settings.strum_hand = hand
+        self._save_settings()
+
     def _save_settings(self) -> None:
         if self._settings_file is not None:
             storage.save_settings(self._settings_file, self.settings)
@@ -384,6 +415,13 @@ class App:
         self.settings.smoothing = self._tracker.smoothing
         self._save_settings()
         self._say(f"Smoothing: {self._tracker.smoothing}", now)
+
+    def _change_volume(self, step: int, now: float) -> None:
+        level = self.settings.volume + step * config.VOLUME_STEP
+        self.settings.volume = round(min(max(level, 0.0), 1.0), 2)
+        self._audio.set_volume(self.settings.volume)
+        self._save_settings()
+        self._say(f"Volume {self.settings.volume:.0%}", now)
 
     def _save_photo(self, now: float) -> None:
         picture = self.compose(self._frame, now, notices=False)

@@ -1,7 +1,7 @@
 # Tenfold
 
-A finger counter for your webcam, with small games and a guitar you play in the air. It counts the
-raised fingers on up to two hands, 0 to 10, from a live, mirrored picture. Raised fingers light up
+A finger counter for your webcam, with small games, and a guitar and a ukulele you play in the air.
+It counts the raised fingers on up to two hands, 0 to 10, from a live, mirrored picture. Raised fingers light up
 and folded ones are dim. A closed hand is `0`; no hand is `—`.
 
 ## Install and run
@@ -40,7 +40,7 @@ wrong.
 
 The app opens on a menu of three cards: Count, Games and Music. Hold up that many fingers until the
 ring fills, or press the number. Games and Music open menus of their own, chosen in the same way.
-Those menus, Math's choice of level and the guitar have a **Back** button in the bottom-right corner:
+Those menus, Math's choice of level and the instruments have a **Back** button in the bottom-right corner:
 hold your index or middle fingertip, or your wrist, on it to go up a level.
 
 **Count**: a card for each hand shows its count and which fingers are up, and the total is shown
@@ -63,10 +63,15 @@ large at the bottom.
 
 **Music**
 
-1. **Guitar**: six steel strings, synthesised as you play. Your left hand picks the chord by how
-   many fingers it holds up: 1 is C, 2 is G, 3 is Am, 4 is F, 5 is Dm, and a fist mutes the strings.
-   With no left hand in view the last chord stays. Your right hand strums: move its raised
-   fingertips across the strings. A faster strum is louder.
+1. **Guitar**: choose steel strings (hold up 1) or nylon (2), then play six of them.
+2. **Ukulele**: four strings, tuned G C E A with the G high.
+
+Every sound is synthesised on your computer. One hand picks the chord by how many fingers it holds
+up: 1 is C, 2 is G, 3 is Am, 4 is F, 5 is Dm, and a fist mutes the strings. With no such hand in view
+the last chord stays. The other hand strums: move its raised fingertips across the strings, faster
+for louder. Point with one finger to pluck a single string, or rest a fist on the strings to stop
+them. The left hand picks the chords and the right one strums until you press `L`, which swaps them
+and turns the instrument round.
 
 The other instruments are still to come.
 
@@ -80,19 +85,23 @@ the end of a game, hold up 1 to play again or 2 for the menu.
 | `Q` or close the window | Quit |
 | `M` | Back to the start menu |
 | `Esc` | Up one level |
-| `1`–`5` | Choose a card on a menu, a level in Math, or an option at the end of a game |
+| `1`–`5` | Choose a card on a menu, a level in Math, the guitar's strings, or an option at the end of a game |
 | `Space` | Start a game or the next round at once, or play again |
 | `H` | Show or hide the list of keys; a game waits meanwhile |
 | `P` | Save a photo to `Pictures/Tenfold` in your home folder |
 | `R` | Report a wrong count (Count mode) |
 | `S` | Hide or show the camera picture; the skeletons stay |
 | `[` `]` | Less or more smoothing of the count |
+| `-` `=` | Volume down or up |
+| `G` | Steel or nylon strings (guitar) |
+| `L` | Swap the strumming hand (guitar and ukulele) |
 | `F` | Full screen on or off |
 | `V` | Mirror on or off |
 | `C` | Next camera |
 | `D` | Frame rate, hand detection time, hand labels and the measurements behind each finger |
 
-Mirroring, smoothing and the camera you switch to are remembered for next time.
+Mirroring, smoothing, volume, the guitar's strings, the strumming hand and the camera you switch to
+are remembered for next time.
 
 ## Reporting a wrong count
 
