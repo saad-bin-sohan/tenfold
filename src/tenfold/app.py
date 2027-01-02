@@ -16,6 +16,8 @@ import cv2
 import numpy as np
 
 from tenfold import config, fingers, macos, reports, storage, thumb
+from tenfold.audio.engine import Audio, Output, Silent
+from tenfold.audio.sounds import Bank, Notes
 from tenfold.camera import (
     Camera,
     CameraController,
@@ -29,12 +31,14 @@ from tenfold.camera import (
 )
 from tenfold.detector import Detector, HandDetector, ModelError
 from tenfold.modes import menu, show_me
-from tenfold.modes.base import Mode, ModeRequest, Screen
+from tenfold.modes.back import Back
+from tenfold.modes.base import Mode, ModeRequest, Screen, View
 from tenfold.modes.count import Count
 from tenfold.modes.math_quiz import MathLevels, MathQuiz
 from tenfold.modes.menu import Menu
 from tenfold.modes.rps import RockPaperScissors
 from tenfold.modes.show_me import ShowMe
+from tenfold.modes.strings import Guitar
 from tenfold.storage import Settings
 from tenfold.tracking import HandState, TrackedHand, Tracker
 from tenfold.ui import hud, skeleton, theme
@@ -122,6 +126,8 @@ class App:
         clock: Callable[[], float] = time.monotonic,
         start: Screen = Screen.MENU,
         rng: random.Random | None = None,  # picks the games' numbers
+        audio: Output | None = None,  # None makes no sound
+        bank: Notes | None = None,
     ) -> None:
         self.camera = camera
         self.window = window
@@ -151,7 +157,16 @@ class App:
         self._typed = ""
         self._capture_at: float | None = None  # when a delayed report is due
         self._rng = rng or random.Random()
-        self._screen, self._mode = start, self._build(ModeRequest(start))
+        self._audio = audio or Silent()
+        self._bank = bank or Bank()
+        self._request = ModeRequest(start)
+        mode = self._build(self._request)
+        assert mode is not None
+        self._mode = mode
+
+    @property
+    def _screen(self) -> Screen:
+        return self._request.mode
 
     def run(self) -> None:
         self.camera.start(self._clock())
@@ -161,6 +176,7 @@ class App:
         finally:
             self.camera.close()
             self.window.close()
+            self._audio.close()
 
     def step(self) -> bool:
         """One turn of the loop: draw, read a key, let the camera move on. False to quit."""
@@ -224,12 +240,13 @@ class App:
             self.help = False
         elif key == ESC or pressed == "m":
             self.help = False
-            if self._screen is not Screen.MENU:
-                self._open(ModeRequest(Screen.MENU))
+            up = ModeRequest(Screen.MENU) if pressed == "m" else menu.parent(self._request)
+            if up is not None and self._screen is not Screen.MENU:
+                self._open(up, now)
         elif self._frame is not None:  # a screen's own keys act only while it can be seen
             request = self._mode.key(pressed, now)
             if request is not None:
-                self._open(request)
+                self._open(request, now)
         return True
 
     def compose(self, frame: np.ndarray | None, now: float, *, notices: bool = True) -> np.ndarray:
@@ -259,10 +276,12 @@ class App:
             elif self._capture_at is not None:
                 hud.countdown(image, max(1, math.ceil(self._capture_at - now)))
             elif self._message:
-                hud.message(image, self._message)
+                below_chords = 128 if self._screen is Screen.GUITAR else 24
+                hud.message(image, self._message, top=below_chords)
         if self.debug:
             # Below whatever the screen has in its top-left corner.
             corners = {Screen.COUNT: 204, Screen.SHOW_ME: 136, Screen.MATH: 136, Screen.RPS: 136}
+            corners[Screen.GUITAR] = 150
             top = 16 if frame is None else corners.get(self._screen, 16)
             hud.debug_panel(image, self._debug_lines(frame, now), top=top)
         return image
@@ -274,6 +293,7 @@ class App:
             lines.append(f"inference {self._inference_ms:.1f} ms")
         lines += [size, self.camera.name, f"mirror {'on' if self.mirror else 'off'}"]
         lines.append(f"smoothing {self._tracker.smoothing}")
+        lines += self._audio.details()
         hands: Sequence[TrackedHand] = () if frame is None else self._state.hands
         for hand in hands:  # T is the network's probability, the rest are finger reach ratios
             seen = hand.observation
@@ -287,12 +307,26 @@ class App:
         self._message, self._message_until = message, now + config.MESSAGE_S
         self._drawn_at = -math.inf
 
-    def _build(self, request: ModeRequest) -> Mode:
-        """The mode a request asks for."""
+    def _view(self) -> View:
+        """The picture on screen, for screens that care where on it a hand is."""
+        frame = self._frame
+        shape = (config.FRAME_HEIGHT, config.FRAME_WIDTH) if frame is None else frame.shape
+        return View(shape[1], shape[0], self.mirror)
+
+    def _back(self, request: ModeRequest) -> Back:
+        """The Back button of a screen below the start menu."""
+        up = menu.parent(request)
+        assert up is not None
+        return Back(up, self._view)
+
+    def _build(self, request: ModeRequest) -> Mode | None:
+        """The screen a request asks for, or None for one that is still to come."""
         match request.mode:
             case Screen.MENU:
                 tip = menu.MAC_TIP if sys.platform == "darwin" else ""
                 return Menu(self._state.total, tip=tip)
+            case Screen.GAMES | Screen.MUSIC:
+                return Menu(self._state.total, page=request.mode, back=self._back(request))
             case Screen.COUNT:
                 return Count(mirrored=lambda: self.mirror, fps=self._fps.value)
             case Screen.SHOW_ME:
@@ -302,7 +336,7 @@ class App:
             case Screen.MATH:
                 level = request.options.get("level")
                 if level is None:  # from the menu: ask which level first
-                    return MathLevels(self._state.total)
+                    return MathLevels(self._state.total, back=self._back(request))
                 key = level.score_key
                 best = self.settings.best_scores.get(key, 0)
                 save = partial(self._save_best, key)
@@ -315,9 +349,18 @@ class App:
                     losses=tally["losses"],
                     save_tally=self._save_tally,
                 )
+            case Screen.GUITAR:
+                back = self._back(request)
+                return Guitar(audio=self._audio, bank=self._bank, view=self._view, back=back)
+            case _:
+                return None
 
-    def _open(self, request: ModeRequest) -> None:
-        self._screen, self._mode = request.mode, self._build(request)
+    def _open(self, request: ModeRequest, now: float) -> None:
+        mode = self._build(request)
+        if mode is None:
+            self._say(f"{menu.title(request.mode)} is coming soon", now)
+            return
+        self._request, self._mode = request, mode
         self._capture_at = None
         self.help = False
         self._drawn_at = -math.inf
@@ -424,7 +467,7 @@ class App:
         if frame is not None and self._report is None and not self.help:
             request = self._mode.update(self._state, now)
             if request is not None:
-                self._open(request)
+                self._open(request, now)
         if self._capture_at is not None and now >= self._capture_at:
             self._capture(now)
         self.window.show(self.compose(frame, now))
@@ -465,6 +508,7 @@ def run_app(*, camera_index: int | None, video: Path | None, mirror: bool, debug
             remember_camera=video is None,
             mirror=mirror and settings.mirror,
             debug=debug,
+            audio=Audio(),
         )
         app.run()
     return 0

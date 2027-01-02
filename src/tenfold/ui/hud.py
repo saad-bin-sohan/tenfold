@@ -15,9 +15,10 @@ from tenfold.ui import draw, theme
 
 KEY_HINTS = ("M menu", "S skeleton", "P photo", "F full screen", "Q quit")
 HELP = (
-    ("1-4", "Choose a mode or option"),
+    ("1-5", "Choose a card or option"),
     ("Space", "Start or play again"),
-    ("M Esc", "Back to the menu"),
+    ("M", "Start menu"),
+    ("Esc", "Up one level"),
     ("S", "Skeleton view on or off"),
     ("V", "Mirror on or off"),
     ("C", "Next camera"),
@@ -181,11 +182,11 @@ def countdown(image: np.ndarray, seconds: int) -> None:
     draw.text(image, "Esc cancels", middle, top + px(90), px(18), color=theme.MUTED, center=True)
 
 
-def message(image: np.ndarray, string: str) -> None:
+def message(image: np.ndarray, string: str, *, top: int = 24) -> None:
     """A short notice at the top of the picture."""
     px = draw.sizes(image)
     width = draw.text_width(string, px(24)) + px(48)
-    middle, top = image.shape[1] // 2, px(24)
+    middle, top = image.shape[1] // 2, px(top)
     draw.panel(image, middle - width // 2, top, width, px(52))
     draw.text(image, string, middle, top + px(34), px(24), center=True)
 

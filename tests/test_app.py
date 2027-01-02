@@ -8,8 +8,9 @@ from pathlib import Path
 import cv2
 import numpy as np
 import pytest
+from conftest import FakeAudio, FakeBank
 
-from tenfold import macos, reports, storage
+from tenfold import config, macos, reports, storage
 from tenfold.app import App, Window, screen_text
 from tenfold.camera import Camera, CameraController, CameraError, Status
 from tenfold.detector import HandObservation
@@ -262,7 +263,7 @@ def test_no_total_without_a_camera_picture(opener, monkeypatch):
 
 def test_bracket_keys_change_the_smoothing(opener, monkeypatch):
     messages: list[str] = []
-    monkeypatch.setattr(hud, "message", lambda image, string: messages.append(string))
+    monkeypatch.setattr(hud, "message", lambda image, string, **style: messages.append(string))
     harness = Harness(opener)
     harness.live()
     for key in "]][[[[":
@@ -291,7 +292,7 @@ def test_screen_text(status, platform, expected):
 def record(monkeypatch, name: str) -> list:
     """Replace a drawing function in `hud` and collect what it was asked to draw."""
     calls: list = []
-    monkeypatch.setattr(hud, name, lambda image, *args: calls.append(args))
+    monkeypatch.setattr(hud, name, lambda image, *args, **style: calls.append(args))
     return calls
 
 
@@ -329,7 +330,7 @@ def test_p_saves_the_view_without_passing_messages(opener, monkeypatch, tmp_path
     messages = []
     real_message = hud.message
 
-    def note(image, string):
+    def note(image, string, **style):
         messages.append(string)
         real_message(image, string)
 
@@ -566,26 +567,45 @@ def test_the_app_opens_on_the_menu(opener, screen):
     harness = Harness(opener)
     harness.app = App(harness.camera, harness.window, clock=lambda: harness.now)
     harness.live()
-    assert {"Tenfold", "Count", "Show me", "Math", "Rock Paper Scissors"} <= look(harness, screen)
+    assert {"Tenfold", "Count", "Games", "Music"} <= look(harness, screen)
 
 
 def test_keys_move_between_the_screens(opener, screen):
-    harness = Harness(opener, start=Screen.MENU)
+    harness = Harness(opener, start=Screen.MENU, bank=FakeBank())
     harness.live()
 
     def after(key: str) -> set[str]:
+        harness.opener.sources[-1].push(harness.now)  # or the camera counts as stopped
         harness.press(key)
         return look(harness, screen)
 
     assert {"TOTAL", "LEFT", "RIGHT", "M menu"} <= after("1")
     assert "Tenfold" in after("m")
-    assert "Get ready" in after("2")
-    assert "Tenfold" in after(chr(27))
-    assert {"Math", "Easy", "Hard"} <= after("3")
+    assert {"Games", "Show me", "Math", "Rock Paper Scissors", "Back"} <= after("2")
     assert "Get ready" in after("1")
-    assert "Tenfold" in after("m")
-    assert {"FIRST TO 3", "Get ready", "YOU", "COMPUTER", "M menu"} <= after("4")
-    assert "Tenfold" in after("m")
+    assert "Match the number" in after(chr(27))  # Esc goes up one level
+    assert {"Math", "Easy", "Hard"} <= after("2")
+    assert "Get ready" in after("1")
+    assert {"Easy", "Hard"} <= after(chr(27))
+    assert "Match the number" in after(chr(27))
+    assert {"FIRST TO 3", "Get ready", "YOU", "COMPUTER", "M menu"} <= after("3")
+    assert "Tenfold" in after("m")  # M goes all the way
+    assert {"Music", "Guitar", "Air drums", "Songs", "Back"} <= after("3")
+    assert {"Acoustic guitar", "mute", "right hand strums", "Back"} <= after("1")
+    assert "Play with your hands" not in screen
+    assert {"Guitar", "Ukulele"} <= after(chr(27))
+    assert "Play with your hands" in after(chr(27))  # the start menu
+    assert "Play with your hands" in after(chr(27))  # which is the top
+
+
+@pytest.mark.parametrize(
+    ("key", "name"), [("2", "Ukulele"), ("3", "Finger piano"), ("4", "Air drums"), ("5", "Songs")]
+)
+def test_instruments_still_to_come_say_so(opener, screen, key, name):
+    harness = Harness(opener, start=Screen.MUSIC)
+    harness.live()
+    harness.press(key)
+    assert {f"{name} is coming soon", "Strum chords"} <= look(harness, screen)
 
 
 def test_esc_closes_the_key_list_before_it_leaves_the_screen(opener, screen):
@@ -631,10 +651,10 @@ def test_nothing_is_chosen_behind_the_key_list(opener, screen):
     player.total = 2
     harness.press("h")
     play(harness, 4.0)
-    assert "Get ready" not in screen
+    assert "Match the number" not in screen
     harness.press("h")
     play(harness, 2.0)
-    assert "Get ready" in screen
+    assert "Match the number" in screen
 
 
 def test_a_whole_game_through_the_app_and_the_best_score_is_kept(opener, screen, tmp_path):
@@ -646,7 +666,8 @@ def test_a_whole_game_through_the_app_and_the_best_score_is_kept(opener, screen,
     harness.live()
     held = partial(hold_up, harness, player, screen)
 
-    held(2, "Get ready")  # two fingers choose "Show me" on the menu
+    held(2, "Match the number")  # two fingers choose Games on the menu
+    held(1, "Get ready")  # and one finger chooses "Show me"
     for number in range(1, 11):
         asked = held(None, "Show me ")
         assert f"ROUND {number} / 10" in screen
@@ -660,6 +681,7 @@ def test_a_whole_game_through_the_app_and_the_best_score_is_kept(opener, screen,
     restarted = Harness(opener, start=Screen.MENU, settings=storage.load_settings(file))
     restarted.live()
     restarted.press("2")
+    restarted.press("1")
     assert str(best) in look(restarted, screen)
 
 
@@ -692,7 +714,10 @@ def test_a_whole_math_game_through_the_app_with_a_fist_for_zero(opener, screen, 
     harness.live()
     held = partial(hold_up, harness, player, screen)
 
-    held(3, "Three numbers")  # three fingers choose Math on the menu, which asks for a level
+    held(2, "Match the number")  # two fingers choose Games on the menu
+    player.total = None  # the same fingers choose again only after a change
+    play(harness, 0.5)
+    held(2, "Three numbers")  # two fingers choose Math, which asks for a level
     held(1, "Get ready")  # and one finger chooses Easy
     answers = []
     for number in range(1, 11):
@@ -712,12 +737,12 @@ def test_a_whole_math_game_through_the_app_with_a_fist_for_zero(opener, screen, 
     assert saved.best_scores["math_easy"] > 1500
     restarted = Harness(opener, start=Screen.MENU, settings=saved)
     restarted.live()
-    restarted.press("3")
-    restarted.press("1")
+    for key in "221":
+        restarted.press(key)
     assert {"EASY BEST", str(saved.best_scores["math_easy"])} <= look(restarted, screen)
     restarted.press("m")
-    restarted.press("3")
-    restarted.press("2")
+    for key in "222":
+        restarted.press(key)
     assert {"HARD BEST", "0"} <= look(restarted, screen)  # each level has its own
 
 
@@ -755,7 +780,8 @@ def test_two_matches_of_rock_paper_scissors_through_the_app_keep_the_tally(
                 return
         pytest.fail(f"never saw {result!r}")
 
-    held(4, "FIRST TO 3")  # four fingers choose Rock Paper Scissors on the menu
+    held(2, "Match the number")  # two fingers choose Games on the menu
+    held(3, "FIRST TO 3")  # and three choose Rock Paper Scissors
     for _ in range(3):
         throw(win=True)
     assert storage.load_settings(file).rps_tally == {"wins": 1, "losses": 0}
@@ -769,3 +795,87 @@ def test_two_matches_of_rock_paper_scissors_through_the_app_keep_the_tally(
     assert {"0 \u2013 3", "Matches won", "Matches lost"} <= set(screen)
     held(2, "Tenfold")  # two fingers go back to the menu
     assert storage.load_settings(file).rps_tally == {"wins": 1, "losses": 1}
+
+
+class Reaching:
+    """Finds a pointing hand with its fingertip at a chosen spot of the mirrored screen, and a
+    hand holding up two fingers for the chord, each made from real landmarks.
+    """
+
+    def __init__(self) -> None:
+        cases = json.loads(GOLDEN.read_text("utf-8"))["cases"]
+        self.by_fingers = {tuple(case["expected_fingers"]): case for case in cases}
+        self.fingertip: tuple[float, float] | None = None
+        self.chord_hand = False
+
+    def _hand(self, fingers, side: str, point: int, spot) -> HandObservation:
+        case = self.by_fingers[fingers]
+        points = np.array(case["image_px"], float)
+        points += np.array((1280 - spot[0], spot[1])) - points[point]  # mirrored on screen
+        return HandObservation(side, 0.9, points, np.array(case["world_m"], float))
+
+    def detect(self, frame_bgr, timestamp_ms):
+        hands = []
+        if self.fingertip is not None:
+            hands.append(self._hand((0, 1, 0, 0, 0), "Right", 8, self.fingertip))
+        if self.chord_hand:
+            hands.append(self._hand((0, 1, 1, 0, 0), "Left", 0, (200, 420)))
+        return hands
+
+    def close(self):
+        pass
+
+
+def test_strumming_through_the_app_plays_the_chord_of_the_other_hand(opener):
+    player, audio, bank = Reaching(), FakeAudio(), FakeBank()
+    harness = Harness(opener, detector=player, start=Screen.MENU, audio=audio, bank=bank)
+    harness.live()
+    harness.press("3")
+    harness.press("1")
+    assert audio.started
+
+    player.chord_hand = True
+    player.fingertip = (700, 330)  # above the strings
+    play(harness, 0.5)
+    for y in range(360, 571, 30):  # the fingertip comes down across them
+        player.fingertip = (700, y)
+        play(harness, 0.1)
+
+    assert [int(sound[0]) for sound, *_ in audio.played] == [43, 47, 50, 55, 59, 67]  # G
+    assert [group for *_, group in audio.played] == [("string", n) for n in range(6)]
+    # 300 layout pixels a second, and STRING_GAIN of the loudness that makes
+    assert audio.played[0][1] == pytest.approx(config.STRING_GAIN * (0.3 + 300 / 2500))
+
+
+def test_holding_a_fingertip_on_back_goes_up_one_level(opener, screen):
+    player = Reaching()
+    harness = Harness(opener, detector=player, start=Screen.GUITAR, bank=FakeBank())
+    harness.live()
+    player.fingertip = (1190, 660)
+    play(harness, 1.0)
+    assert "Strum chords" not in screen
+    play(harness, 0.7)
+    assert "Strum chords" in screen  # the Music menu
+    screen.clear()
+    play(harness, 2.0)
+    assert "Play with your hands" not in screen  # still there: the hand has not left Back
+    player.fingertip = (640, 100)
+    play(harness, 0.5)
+    player.fingertip = (1190, 660)
+    play(harness, 2.0)
+    assert "Play with your hands" in screen
+
+
+def test_the_debug_overlay_shows_the_sound_output(opener, screen):
+    harness = Harness(opener, start=Screen.GUITAR, audio=FakeAudio(), bank=FakeBank())
+    harness.live()
+    harness.press("d")
+    assert "sound as the fake tells it" in look(harness, screen)
+
+
+def test_the_output_is_closed_on_quit(opener):
+    audio = FakeAudio()
+    harness = Harness(opener, audio=audio)
+    harness.window.keys.append(ord("q"))
+    harness.app.run()
+    assert audio.closed

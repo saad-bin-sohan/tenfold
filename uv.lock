@@ -451,6 +451,7 @@ dependencies = [
     { name = "mediapipe" },
     { name = "numpy" },
     { name = "opencv-contrib-python" },
+    { name = "sounddevice" },
 ]
 
 [package.dev-dependencies]
@@ -465,6 +466,7 @@ requires-dist = [
     { name = "mediapipe", specifier = ">=1.5,<2" },
     { name = "numpy", specifier = ">=2.5,<3" },
     { name = "opencv-contrib-python", specifier = ">=5.1,<6" },
+    { name = "sounddevice", specifier = ">=0.5,<1" },
 ]
 
 [package.metadata.requires-dev]

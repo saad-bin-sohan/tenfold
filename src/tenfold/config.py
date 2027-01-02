@@ -97,3 +97,33 @@ SAMPLE_FROM_S = 0.25  # the player's move is read from this long after "GO!" com
 SAMPLE_TO_S = 0.65  # until this long after
 AGREEING_PERCENT = 50  # share of those frames that must show the same move
 NEXT_ROUND_S = 2.0  # what a round showed stays at least this long
+
+# Sound. The recipes of the instruments are in audio/sounds.py, with the sample rate.
+AUDIO_BLOCK = 256  # samples per callback: 5 ms
+MAX_VOICES = 48
+REPLAY_FADE_S = 0.005  # a string struck again drops its old note this fast, without a click
+DEFAULT_VOLUME = 0.8
+STRING_GAIN = 0.5  # a hard strum of six strings then stays clear of the soft clipping
+
+# The layout of the instruments is measured on a picture of this size and scaled to the real one.
+LAYOUT_WIDTH = 1280
+LAYOUT_HEIGHT = 720
+
+# Strumming, in layout pixels
+STRUM_FRESH_S = 0.1  # a fingertip's last position must be newer than this
+STRUM_MIN_MOVE = 4.0  # less is a hand held still
+STRUM_MAX_MOVE = LAYOUT_HEIGHT / 2  # more is a hand that jumped
+STRING_REARM = 10.0  # a fingertip leaves a string by this much before striking it again
+STRING_RETRIGGER_S = 0.09
+STROKE_GAP_S = 0.15  # strikes closer together than this belong to one stroke
+LOUDNESS_FLOOR = 0.3
+LOUDNESS_SPEED = 2500.0  # pixels per second that add the rest of the loudness
+
+# Guitar screen
+GUITAR_STRING_TOP = 368.0
+GUITAR_STRING_BOTTOM = 532.0
+GUITAR_STRING_END = 1000.0  # the strings run from the left edge to here
+MUTE_FADE_S = 0.06
+VIBRATION_PX = 14.0  # how far the loudest string swings at first
+VIBRATION_DECAY_S = 0.6
+VIBRATION_HZ = 7.0  # how fast the waves on it travel, slow enough to see at 30 FPS

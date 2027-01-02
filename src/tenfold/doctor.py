@@ -10,6 +10,7 @@ from importlib import metadata
 import numpy as np
 
 from tenfold import config
+from tenfold.audio.engine import default_output
 from tenfold.camera import (
     Camera,
     CameraController,
@@ -44,6 +45,7 @@ def run_doctor(
     find: Callable[[], Sequence[Camera]] = list_cameras,
     open_source: Callable[[Camera], FrameSource] = open_camera_source,
     load_detector: Callable[..., Detector] = HandDetector,
+    find_output: Callable[[], str] = default_output,
 ) -> int:
     """Exit code 0 means healthy."""
     healthy = True
@@ -56,7 +58,7 @@ def run_doctor(
     write("Tenfold doctor")
     check(sys.version_info[:2] == (3, 14), f"Python {platform.python_version()} ({_system()})")
     # Read from package metadata, so a package that cannot be imported is still listed.
-    for package in ("mediapipe", "opencv-contrib-python", "numpy"):
+    for package in ("mediapipe", "opencv-contrib-python", "numpy", "sounddevice"):
         version = _version(package)
         check(version is not None, f"{package} {version or 'is not installed'}")
     if _version("opencv-python"):
@@ -65,6 +67,7 @@ def run_doctor(
     check(problem is None, problem or "hand model verified")
     if problem is None:
         _check_detector(check, lambda: load_detector(quiet=not debug))
+    _check_sound(write, find_output)
     if camera:
         _check_camera(check, write, find, open_source)
     write("All checks passed." if healthy else "Some checks failed.")
@@ -81,6 +84,16 @@ def _check_detector(check: Callable[[bool, str], None], load: Callable[[], Detec
         check(False, f"hand tracking does not run: {type(error).__name__}: {error}")
     else:
         check(True, "hand tracking runs on a blank frame")
+
+
+def _check_sound(write: Callable[[str], None], find_output: Callable[[], str]) -> None:
+    """Name the sound output. Without one the app still runs, so this only ever warns."""
+    try:
+        name = find_output()
+    except Exception as error:  # no PortAudio, no device: the reason is what helps
+        write(f"  warn  no sound output: {type(error).__name__}: {error}")
+    else:
+        write(f"  ok    sound output: {name}")
 
 
 def _check_camera(

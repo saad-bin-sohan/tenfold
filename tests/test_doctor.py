@@ -46,3 +46,19 @@ def test_fails_when_there_is_no_camera():
     lines: list[str] = []
     assert run_doctor(write=lines.append, find=list) == 1
     assert "  FAIL  cameras: none" in lines
+
+
+def test_names_the_sound_output():
+    lines: list[str] = []
+    assert run_doctor(camera=False, write=lines.append, find_output=lambda: "MacBook Speakers") == 0
+    assert "  ok    sound output: MacBook Speakers" in lines
+
+
+def test_a_missing_sound_output_is_a_warning_not_a_failure():
+    def none_here():
+        raise OSError("PortAudio library not found")
+
+    lines: list[str] = []
+    assert run_doctor(camera=False, write=lines.append, find_output=none_here) == 0
+    assert "  warn  no sound output: OSError: PortAudio library not found" in lines
+    assert lines[-1] == "All checks passed."

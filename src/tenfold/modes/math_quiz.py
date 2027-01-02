@@ -9,6 +9,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from tenfold import config
+from tenfold.modes.back import Back
 from tenfold.modes.base import ModeRequest, Screen
 from tenfold.modes.dwell import Dwell
 from tenfold.modes.menu import CardMenu
@@ -83,9 +84,9 @@ def next_question(rng: random.Random, level: Level, avoid: Collection[int | None
 class MathLevels(CardMenu):
     """The first screen of the quiz: 1 for Easy, 2 for Hard."""
 
-    def __init__(self, total: int | None) -> None:
+    def __init__(self, total: int | None, *, back: Back | None = None) -> None:
         requests = [ModeRequest(Screen.MATH, {"level": level}) for level in LEVELS]
-        super().__init__(total, requests, seconds=config.LEVEL_DWELL_S)
+        super().__init__(total, requests, seconds=config.LEVEL_DWELL_S, back=back)
 
     def draw(self, canvas: np.ndarray, state: HandState, now: float) -> None:
         game.menu(
@@ -96,8 +97,9 @@ class MathLevels(CardMenu):
             "To answer 0, show a closed fist.",
             title="Math",
             ask="Hold up 1 or 2 fingers to choose, or press 1 or 2",
-            hints=("M menu", "Q quit"),
+            hints=("M menu", "Esc back", "Q quit"),
         )
+        self.draw_back(canvas)
 
 
 class MathQuiz(TimedGame):

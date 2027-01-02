@@ -1,10 +1,8 @@
 # Tenfold
 
-A finger counter for your webcam, with small games. It counts the raised fingers on up to two
-hands, 0 to 10, from a live, mirrored picture. Raised fingers light up and folded ones are dim.
-A closed hand is `0`; no hand is `—`.
-
-![Tenfold counting fingers](docs/demo.gif)
+A finger counter for your webcam, with small games and a guitar you play in the air. It counts the
+raised fingers on up to two hands, 0 to 10, from a live, mirrored picture. Raised fingers light up
+and folded ones are dim. A closed hand is `0`; no hand is `—`.
 
 ## Install and run
 
@@ -38,24 +36,39 @@ The first run downloads Python and the libraries. On macOS, allow camera access 
 when asked. If something does not work, `uv run tenfold doctor` checks each part and says what is
 wrong.
 
-## Menu and games
+## Menu, games and music
 
-The app opens on a menu. Hold up 1 to 4 fingers until the ring fills, or press the number.
+The app opens on a menu of three cards: Count, Games and Music. Hold up that many fingers until the
+ring fills, or press the number. Games and Music open menus of their own, chosen in the same way.
+Those menus, Math's choice of level and the guitar have a **Back** button in the bottom-right corner:
+hold your index or middle fingertip, or your wrist, on it to go up a level.
 
-1. **Count**: a card for each hand shows its count and which fingers are up, and the total is shown
-   large at the bottom.
-2. **Show me**: ten rounds. Hold up the number asked for and keep it there until the ring closes.
+**Count**: a card for each hand shows its count and which fingers are up, and the total is shown
+large at the bottom.
+
+**Games**
+
+1. **Show me**: ten rounds. Hold up the number asked for and keep it there until the ring closes.
    You have 8 seconds, and a faster answer scores more. Your best score is kept.
-3. **Math**: choose Easy (hold up 1) or Hard (2), then answer ten questions by holding up the result
+2. **Math**: choose Easy (hold up 1) or Hard (2), then answer ten questions by holding up the result
    until the ring closes. For 0, show a closed fist. A wrong total costs nothing but time, and if
    time runs out you are shown the answer. Each level keeps its own best score.
    - Easy: two numbers from 0 to 5, added or taken away, 10 seconds.
    - Hard: three numbers from 0 to 10, 15 seconds. The answer is never more than 10.
-4. **Rock Paper Scissors**: first to three rounds against the computer, using one hand. When "GO!"
+3. **Rock Paper Scissors**: first to three rounds against the computer, using one hand. When "GO!"
    comes up, show rock (a closed hand), paper (four fingers up) or scissors (index and middle
    fingers up); the thumb does not matter. The computer chooses before the countdown begins, and
    its hand is drawn once yours has been read. A move that can't be read is played again. Ties do
    not count, and the matches you win and lose are kept.
+
+**Music**
+
+1. **Guitar**: six steel strings, synthesised as you play. Your left hand picks the chord by how
+   many fingers it holds up: 1 is C, 2 is G, 3 is Am, 4 is F, 5 is Dm, and a fist mutes the strings.
+   With no left hand in view the last chord stays. Your right hand strums: move its raised
+   fingertips across the strings. A faster strum is louder.
+
+The other instruments are still to come.
 
 After a choice, the same fingers choose nothing more until you change them or lower your hands. At
 the end of a game, hold up 1 to play again or 2 for the menu.
@@ -65,8 +78,9 @@ the end of a game, hold up 1 to play again or 2 for the menu.
 | Key | Action |
 |---|---|
 | `Q` or close the window | Quit |
-| `M` or `Esc` | Back to the menu |
-| `1`–`4` | Choose a mode on the menu, a level in Math, or an option at the end of a game |
+| `M` | Back to the start menu |
+| `Esc` | Up one level |
+| `1`–`5` | Choose a card on a menu, a level in Math, or an option at the end of a game |
 | `Space` | Start a game or the next round at once, or play again |
 | `H` | Show or hide the list of keys; a game waits meanwhile |
 | `P` | Save a photo to `Pictures/Tenfold` in your home folder |
@@ -96,8 +110,8 @@ three seconds to hold it. A report copied into `tests/fixtures/reports/` becomes
 | `--video FILE` | Play a video file instead of using the camera |
 | `--debug` | Show the details overlay and more messages |
 
-`uv run tenfold doctor` checks the versions, the hand model (by loading and running it once) and the
-camera.
+`uv run tenfold doctor` checks the versions, the hand model (by loading and running it once), names
+the sound output and tries the camera. If there is no sound, the terminal and `doctor` say why.
 
 ## Development
 
@@ -107,10 +121,6 @@ uv run ruff format --check .
 uv run ty check
 uv run pytest
 ```
-
-## License
-
-[MIT](LICENSE)
 
 ## How counting works
 
@@ -132,12 +142,13 @@ does the hand tracking, sends anonymous performance and usage metrics to Google.
 ## Credits
 
 - Hand tracking: [MediaPipe](https://github.com/google-ai-edge/mediapipe). The hand landmarker
-  model in `src/tenfold/assets/` is Google's, under Apache-2.0.
+  model in `src/tenfold/assets/` is Google's, under Apache-2.0
+  ([licence text](src/tenfold/assets/LICENSE-APACHE.txt)).
 - Camera, windows and drawing: [OpenCV](https://opencv.org/).
 - Thumb calibration and test data come from two Apache-2.0 sources: the
   [Sign Language Digits Dataset](https://github.com/ardamavi/Sign-Language-Digits-Dataset) and
   [hand-gesture-recognition-mediapipe](https://github.com/kinivi/hand-gesture-recognition-mediapipe).
 
-## Licence
+## License
 
 [MIT](LICENSE).

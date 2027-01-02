@@ -16,6 +16,8 @@ dependencies = [
     "numpy>=2.5,<3",
     # The same cv2 package MediaPipe depends on. A second OpenCV package would clash with it.
     "opencv-contrib-python>=5.1,<6",
+    # Sound output. MediaPipe already depends on it.
+    "sounddevice>=0.5,<1",
 ]
 
 [project.scripts]

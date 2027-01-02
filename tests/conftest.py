@@ -44,6 +44,45 @@ class FakeOpener:
         return self.sources[-1]
 
 
+class FakeAudio:
+    """Stands in for the sound output and notes what it was asked to do."""
+
+    def __init__(self) -> None:
+        self.working = True
+        self.started = False
+        self.closed = False
+        self.played: list[tuple] = []  # sound, gain, delay, group
+        self.damped: list[tuple] = []  # group, fade
+
+    def start(self) -> None:
+        self.started = True
+
+    def play(self, sound, gain, *, delay=0.0, group=None) -> None:
+        self.played.append((sound, gain, delay, group))
+
+    def damp(self, group, *, fade) -> None:
+        self.damped.append((group, fade))
+
+    def details(self) -> list[str]:
+        return ["sound as the fake tells it"]
+
+    def close(self) -> None:
+        self.closed = True
+
+
+class FakeBank:
+    """A note's sound is one sample holding its number, so that tests can read what was played."""
+
+    def __init__(self) -> None:
+        self.prepared: list[int] = []
+
+    def steel(self, midi: int) -> np.ndarray:
+        return np.full(1, midi, np.float32)
+
+    def prepare(self, midis) -> None:
+        self.prepared = list(midis)
+
+
 @pytest.fixture(autouse=True)
 def home(tmp_path, monkeypatch) -> Path:
     """A throwaway home folder, so no test touches real settings or pictures."""

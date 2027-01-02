@@ -66,7 +66,7 @@ def menu(
     tip: str,
     *,
     title: str = "Tenfold",
-    ask: str = "Hold up fingers to choose, or press 1-4",
+    ask: str = "",
     hints: Sequence[str] = ("Q quit",),
 ) -> None:
     """A title and numbered cards. `held` is the number being held up, if it is one."""
@@ -78,9 +78,11 @@ def menu(
 
     middle, down = image.shape[1] // 2, (image.shape[0] - px(720)) // 2
     draw.text(image, title, middle, down + px(190), px(74), weight=theme.BOLD, center=True)
+    ask = ask or f"Hold up fingers to choose, or press 1-{len(cards)}"
     draw.text(image, ask, middle, down + px(241), px(24), color=theme.MUTED, center=True)
-    width, gap = px(271), px(24)
-    left = middle - (len(cards) * (width + gap) - gap) // 2
+    gap, count = px(24), len(cards)
+    width = min(px(271), (px(1232) - (count - 1) * gap) // count)  # five cards are narrower
+    left = middle - (count * (width + gap) - gap) // 2
     for number, (name, subtitle) in enumerate(cards, start=1):
         choice_card(
             image,
